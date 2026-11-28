@@ -8,6 +8,7 @@ const { createRuntime, AppError } = require("./runtime.cjs");
 const host = "127.0.0.1";
 const defaultPort = 8742;
 const website = path.resolve(__dirname, "..");
+const runtimeRoot = path.join(website, ".runtime");
 const contentTypes = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -57,7 +58,7 @@ async function input(req) {
   throw new AppError(400, "请求内容格式不正确。");
 }
 
-function sendFile(res, route, method) {
+function sendFile(res, route, method, demoSession) {
   let name;
   try { name = decodeURIComponent(route); } catch { throw new AppError(400, "无效地址。"); }
   if (["/sources", "/sources/", "/sources/index.html"].includes(name)) {
@@ -73,13 +74,17 @@ function sendFile(res, route, method) {
   const mime = contentTypes[path.extname(name)];
   if (!mime) throw new AppError(404, "页面不存在。");
   const file = path.join(website, name);
-  const bytes = fs.readFileSync(file, { flag: "r" });
+  const contents = fs.readFileSync(file, { flag: "r" });
+  const bytes = demoSession && name === "/index.html"
+    ? Buffer.from(contents.toString("utf8").replace('<html lang="zh-CN">', `<html lang="zh-CN" data-demo-session="${demoSession}">`))
+    : contents;
   res.writeHead(200, { "Content-Type": mime, "Content-Length": bytes.length });
   res.end(method === "HEAD" ? undefined : bytes);
 }
 
-function createServer({ port = defaultPort, stateDir = path.join(website, ".runtime"), ...runtimeOptions } = {}) {
+function createServer({ port = defaultPort, stateDir = runtimeRoot, demoSession = "", ...runtimeOptions } = {}) {
   const runtime = createRuntime({ stateDir, ...runtimeOptions });
+  const status = () => ({ ...runtime.status(), mode: demoSession ? "demo" : "local" });
   const routes = new Map([
     ["/api/models", runtime.saveModel],
     ["/api/models/test", runtime.testModel],
@@ -111,11 +116,11 @@ function createServer({ port = defaultPort, stateDir = path.join(website, ".runt
       if (!route.startsWith("/api/")) {
         if (method !== "GET" && method !== "HEAD") throw new AppError(405, "请求方式不支持。");
         if (route === "/favicon.ico") { res.writeHead(204); res.end(); return; }
-        sendFile(res, route, method);
+        sendFile(res, route, method, demoSession);
         return;
       }
       if (method === "GET" && route === "/api/runtime") {
-        json(res, 200, runtime.status());
+        json(res, 200, status());
         return;
       }
       if (method === "GET" && route === "/api/runtime/events") {
@@ -132,7 +137,7 @@ function createServer({ port = defaultPort, stateDir = path.join(website, ".runt
       }
       const body = await input(req);
       await routes.get(route)(body);
-      json(res, 200, runtime.status());
+      json(res, 200, status());
     } catch (error) {
       const status = error instanceof AppError ? error.status : error.code === "ENOENT" ? 404 : 500;
       const message = error instanceof AppError ? error.message
@@ -145,13 +150,23 @@ function createServer({ port = defaultPort, stateDir = path.join(website, ".runt
   return { server, runtime, start: (callback) => server.listen(port, host, callback) };
 }
 
+function createDemo(root = runtimeRoot) {
+  fs.mkdirSync(root, { recursive: true });
+  const stateDir = fs.mkdtempSync(path.join(root, "demo-"));
+  return createServer({ port: 0, stateDir, demoSession: path.basename(stateDir), env: {} });
+}
+
 if (require.main === module) {
-  const monitor = createServer();
+  const demo = process.argv.includes("--demo");
+  const monitor = demo ? createDemo() : createServer();
   monitor.server.on("error", (error) => {
     console.error(error.code === "EADDRINUSE" ? "工作台端口已在使用。" : "无法启动本机工作台。");
     process.exitCode = 1;
   });
-  monitor.start(() => console.log("本机资讯工作台已启动 http://" + host + ":" + defaultPort + "/"));
+  monitor.start(() => {
+    const label = demo ? "独立体验已启动" : "本机资讯工作台已启动";
+    console.log(`${label} http://${host}:${monitor.server.address().port}/#overview`);
+  });
 }
 
-module.exports = { createServer, defaultPort, host };
+module.exports = { createDemo, createServer, defaultPort, host };

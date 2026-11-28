@@ -7,7 +7,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 const { test } = require("node:test");
 const { setTimeout: wait } = require("node:timers/promises");
-const { createServer } = require("../server/index.cjs");
+const { createDemo, createServer } = require("../server/index.cjs");
 const { createRuntime } = require("../server/runtime.cjs");
 const { fetchNvidiaNews } = require("../server/nvidia.cjs");
 const { fetchSzseAnnouncements } = require("../server/szse.cjs");
@@ -34,6 +34,44 @@ function scratch(t) {
   });
   return folder;
 }
+
+test("each demo starts on a separate origin with independent state and browser storage", async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "news-workbench-demo-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const regularState = path.join(root, "runtime.json");
+  const regularContents = JSON.stringify({ agent: { intervalMinutes: 30 }, activeModelId: "reserved-by-normal-instance" });
+  fs.writeFileSync(regularState, regularContents);
+  const first = createDemo(root);
+  const second = createDemo(root);
+  await Promise.all([first, second].map(({ start }) => new Promise((resolve) => start(resolve))));
+  try {
+    const firstOrigin = `http://127.0.0.1:${first.server.address().port}`;
+    const secondOrigin = `http://127.0.0.1:${second.server.address().port}`;
+    assert.notEqual(firstOrigin, secondOrigin);
+    const [firstHtml, secondHtml] = await Promise.all([firstOrigin, secondOrigin].map(async (origin) => (await fetch(origin)).text()));
+    const session = /data-demo-session="(demo-[a-z0-9]+)"/i;
+    assert.match(firstHtml, session);
+    assert.match(secondHtml, session);
+    assert.notEqual(firstHtml.match(session)[1], secondHtml.match(session)[1]);
+    const body = JSON.stringify({ enabled: false, intervalMinutes: 5 });
+    const changeInterval = (origin) => fetch(firstOrigin + "/api/agent/settings", {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: origin }, body,
+    });
+    assert.equal((await changeInterval(secondOrigin)).status, 403);
+    const saved = await (await changeInterval(firstOrigin)).json();
+    assert.equal(saved.mode, "demo");
+    assert.equal(saved.agent.intervalMinutes, 5);
+    const untouched = await (await fetch(secondOrigin + "/api/runtime")).json();
+    assert.equal(untouched.mode, "demo");
+    assert.equal(untouched.agent.intervalMinutes, 15);
+    assert.deepEqual(untouched.inbox, []);
+    assert.deepEqual(untouched.models, []);
+    assert.equal(untouched.mail.configured, false);
+    assert.equal(fs.readFileSync(regularState, "utf8"), regularContents);
+  } finally {
+    await Promise.all([first, second].map(({ server }) => new Promise((resolve) => server.close(resolve))));
+  }
+});
 
 test("official RSS adapter accepts NVDA and keeps the publisher's URL and time", async () => {
   const xml = `<?xml version="1.0" encoding="UTF-8"?>

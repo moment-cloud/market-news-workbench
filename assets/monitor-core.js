@@ -107,14 +107,15 @@
     return [...targets.values()];
   }
 
-  function createStore() {
+  function createStore(demoSession) {
+    const key = demoSession ? storageKey + ":" + demoSession : storageKey;
     let snapshot = cleanState(null);
     let memoryOnly = false;
 
     function load() {
       if (!memoryOnly) {
         try {
-          const stored = window.localStorage.getItem(storageKey);
+          const stored = window.localStorage.getItem(key);
           snapshot = cleanState(stored === null ? null : JSON.parse(stored));
         } catch {
           // Keep the latest snapshot when storage is unavailable or unreadable.
@@ -126,7 +127,7 @@
     function save(state) {
       snapshot = cleanState(state);
       try {
-        window.localStorage.setItem(storageKey, JSON.stringify(snapshot));
+        window.localStorage.setItem(key, JSON.stringify(snapshot));
         memoryOnly = false;
         return true;
       } catch {

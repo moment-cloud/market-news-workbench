@@ -4,7 +4,7 @@
   const get = (id) => document.getElementById(id);
   const panel = get("choice-access");
   const form = get("choice-key-form");
-  const localService = window.location.origin === "http://127.0.0.1:8742";
+  const localService = /^http:\/\/127\.0\.0\.1:\d+$/.test(window.location.origin);
 
   window.renderMonitorChoiceAccess = () => {};
   if (!localService) {

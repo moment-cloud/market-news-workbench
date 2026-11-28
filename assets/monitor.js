@@ -13,7 +13,7 @@
   ]);
   if (!data || !core || !window.monitorSecurities || !window.createMonitorTargetPicker) return;
 
-  const store = core.createStore();
+  const store = core.createStore(document.documentElement.dataset.demoSession);
   const sources = new Map(data.sources.map((source) => [source.id, source]));
   const views = [...document.querySelectorAll(".workspace-view")];
   const nav = [...document.querySelectorAll(".workspace-nav a")];

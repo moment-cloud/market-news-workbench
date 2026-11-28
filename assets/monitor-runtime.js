@@ -7,11 +7,13 @@
   const help = get("runtime-file-help");
   const form = get("runtime-model-form");
   const mailPanel = get("runtime-mail");
-  const localService = window.location.origin === "http://127.0.0.1:8742";
+  const localService = /^http:\/\/127\.0\.0\.1:\d+$/.test(window.location.origin);
+  const sourceHelpLink = get("runtime-source-help-link");
 
   if (help) help.hidden = localService;
   if (panel) panel.hidden = !localService;
   if (inboxPanel) inboxPanel.hidden = !localService;
+  if (sourceHelpLink) sourceHelpLink.hidden = localService;
   if (!localService) {
     form?.remove();
     return;
@@ -69,7 +71,8 @@
   let lastInboxRender = "";
   let lastOverviewRender = "";
   let intervalDirty = false;
-  const ruleSyncStorageKey = "market-news-workbench:rules-sync-pending";
+  const demoSession = document.documentElement.dataset.demoSession;
+  const ruleSyncStorageKey = "market-news-workbench:rules-sync-pending" + (demoSession ? ":" + demoSession : "");
   let rulesSyncPending = false;
   let ruleSyncRetryAfter = 0;
   try { rulesSyncPending = localStorage.getItem(ruleSyncStorageKey) === "1"; } catch {}
@@ -552,7 +555,7 @@
       window.renderMonitorChoiceAccess?.(runtime.commercial?.choice);
       renderSourceHealth();
       const active = runtime.models.find((model) => model.id === runtime.activeModelId);
-      get("workspace-mode").textContent = "本机运行版";
+      get("workspace-mode").textContent = runtime.mode === "demo" ? "独立体验" : "本机运行版";
       get("overview-model").textContent = active ? active.provider + " · " + active.model : "待测试并启用";
     }
   }
