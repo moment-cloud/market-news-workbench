@@ -1,0 +1,331 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17112e">
+  <title>市场资讯监控 · 资讯源研究</title>
+  <link rel="stylesheet" href="assets/site.css">
+  <link rel="stylesheet" href="assets/monitor.css">
+  <script defer src="assets/monitor-data.js"></script>
+  <script defer src="assets/monitor-security-rows.js"></script>
+  <script defer src="assets/monitor-sh-rows.js"></script>
+  <script defer src="assets/monitor-sz-rows.js"></script>
+  <script defer src="assets/monitor-securities.js"></script>
+  <script defer src="assets/monitor-core.js"></script>
+  <script defer src="assets/monitor-target-picker.js"></script>
+  <script defer src="assets/monitor.js"></script>
+  <script defer src="assets/monitor-runtime.js"></script>
+  <script defer src="assets/monitor-source-access.js"></script>
+</head>
+<body class="monitor">
+  <a class="skip" href="#main">跳到主要内容</a>
+  <header class="monitor-top">
+    <div class="monitor-shell monitor-top-inner">
+      <a class="wordmark" href="index.html"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>资讯源研究</a>
+      <a class="top-directory" href="sources/index.html">来源目录 <span aria-hidden="true">↗</span></a>
+    </div>
+  </header>
+  <div class="monitor-shell workspace">
+    <aside class="workspace-side">
+      <nav class="workspace-nav" aria-label="工作台导航">
+        <a href="#overview" aria-current="page">监控台</a>
+        <a href="#subscriptions">我的订阅</a>
+        <a href="#alerts">资讯记录 <span id="nav-count" class="nav-count" hidden></span></a>
+        <a href="#sources">来源状态</a>
+        <a href="#settings">模型与通知</a>
+      </nav>
+      <div class="workspace-mode"><span class="mode-dot" aria-hidden="true"></span><span id="workspace-mode">本地回放模式</span></div>
+    </aside>
+    <main id="main" class="workspace-main">
+      <noscript><p class="monitor-note">启用 JavaScript 后可使用订阅和回放。<a href="sources/index.html">查看来源目录</a></p></noscript>
+      <section class="workspace-view" id="overview" aria-labelledby="overview-heading">
+        <header class="workspace-heading">
+          <div>
+            <h1 id="overview-heading" tabindex="-1">市场资讯监控</h1>
+            <p>订阅标的和板块，从指定来源发现重要事件。</p>
+          </div>
+          <button class="m-button primary" id="new-rule" type="button">＋ 新建订阅</button>
+        </header>
+        <div class="overview-grid">
+          <article class="featured-event" aria-labelledby="featured-title">
+            <div class="feature-content">
+              <div class="feature-meta"><span id="featured-source">资讯更新</span><time id="featured-time" hidden></time></div>
+              <h2 id="featured-title">查看订阅资讯</h2>
+              <p id="featured-detail">启动工作台后，最新采集的订阅资讯会显示在这里。</p>
+              <div class="feature-actions">
+                <a class="m-button light" href="#alerts">查看资讯记录 <span aria-hidden="true">→</span></a>
+                <a href="#settings">配置模型和采集 <span aria-hidden="true">→</span></a>
+              </div>
+            </div>
+            <div class="feature-graphic" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
+          </article>
+          <section class="monitor-panel overview-rules" aria-labelledby="overview-rules-heading">
+            <div class="panel-heading"><h2 id="overview-rules-heading">我的订阅</h2><a href="#subscriptions">管理 <span aria-hidden="true">→</span></a></div>
+            <div id="overview-rule-list"></div>
+            <p class="panel-footnote">启用采集后，工作台按当前订阅定时查询来源。</p>
+          </section>
+        </div>
+        <section class="runtime-strip" aria-label="运行状态">
+          <div><span>持续采集</span><strong id="overview-agent"><i class="mode-dot" aria-hidden="true"></i> 请启动本机服务</strong></div>
+          <div><span>模型调用</span><strong id="overview-model">待配置</strong></div>
+          <div><span>采集记录</span><strong id="overview-inbox-count">—</strong></div>
+          <a href="#sources">查看来源状态 <span aria-hidden="true">→</span></a>
+        </section>
+        <section class="archive" aria-labelledby="market-archive">
+          <div class="panel-heading"><h2 id="market-archive">标的资料</h2></div>
+          <div class="archive-grid">
+            <a href="markets/us-equities/nvda/index.html"><span>NASDAQ · NVDA</span><strong>英伟达 <span aria-hidden="true">↗</span></strong></a>
+            <a href="markets/a-shares/catl/index.html"><span>深交所 · 300750.SZ</span><strong>宁德时代 <span aria-hidden="true">↗</span></strong></a>
+            <a href="markets/commodities/silver/index.html"><span>沪银 · XAG/USD · COMEX</span><strong>白银与有色金属 <span aria-hidden="true">↗</span></strong></a>
+          </div>
+        </section>
+      </section>
+
+      <section class="workspace-view" id="subscriptions" aria-labelledby="subscriptions-heading" hidden>
+        <header class="workspace-heading">
+          <div><h1 id="subscriptions-heading" tabindex="-1">我的订阅</h1><p>为不同标的设置各自的来源、事件条件和提醒方式。</p></div>
+          <button class="m-button primary" type="button" id="add-rule">＋ 新建订阅</button>
+        </header>
+        <div class="subscription-grid">
+          <section class="monitor-panel rule-library" aria-labelledby="rule-list-heading">
+            <div class="panel-heading"><h2 id="rule-list-heading">订阅列表</h2></div>
+            <div id="rule-list"></div>
+          </section>
+          <form class="monitor-panel monitor-form" id="rule-form">
+            <div class="panel-heading"><h2 id="editor-heading">新建订阅</h2></div>
+            <label for="rule-name">订阅名称</label>
+            <input id="rule-name" name="name" type="text" maxlength="60" required placeholder="例如 英伟达重大消息">
+            <p class="field-help">订阅名称用于标记规则。采集范围由下方选中的标的决定。</p>
+            <fieldset>
+              <legend>关注标的和板块</legend>
+              <div class="target-picker">
+                <div class="target-tabs" role="group" aria-label="标的类型">
+                  <button type="button" data-target-kind="stock" aria-pressed="true">个股</button>
+                  <button type="button" data-target-kind="other" aria-pressed="false">期货与现货</button>
+                  <button type="button" data-target-kind="sector" aria-pressed="false">板块</button>
+                </div>
+                <div class="target-search">
+                  <div><label for="target-search">股票代码或名称</label>
+                    <input id="target-search" type="search" maxlength="80" placeholder="600519、贵州茅台、NVDA" autocomplete="off" aria-controls="target-results">
+                  </div>
+                  <div id="target-market-control"><label for="target-market">筛选交易所</label>
+                    <select id="target-market"><option value="">所有交易所</option></select>
+                  </div>
+                </div>
+                <p id="target-search-status" class="field-help target-search-status" role="status"></p>
+                <div id="target-results" class="target-results" aria-label="可添加的标的"></div>
+                <details id="manual-stock" class="manual-stock">
+                  <summary>按交易所和代码手动添加</summary>
+                  <p class="field-help">适用于本地名录未收录的股票。请先核对官方代码。手动添加只检查代码格式。</p>
+                  <div class="manual-stock-fields">
+                    <div><label for="custom-market">交易所</label><select id="custom-market"><option value="">选择交易所</option></select></div>
+                    <div><label for="custom-symbol">股票代码</label><input id="custom-symbol" type="text" maxlength="20" autocomplete="off" placeholder="代码"></div>
+                    <div><label for="custom-name">股票名称（选填）</label><input id="custom-name" type="text" maxlength="70" autocomplete="off"></div>
+                  </div>
+                  <button id="add-custom-stock" type="button" class="m-button secondary">添加个股</button>
+                  <p id="custom-stock-status" class="form-feedback" role="status"></p>
+                </details>
+                <div class="target-selection">
+                  <h3>已选标的 <span id="target-count"></span></h3>
+                  <ul id="selected-targets"></ul>
+                </div>
+              </div>
+              <div id="sector-mode-control" hidden>
+                <label for="sector-mode" class="compact-label">板块匹配</label>
+                <select id="sector-mode" name="sectorMode">
+                  <option value="include-members">板块消息及名录内已关联的成分标的</option>
+                  <option value="sector-only">仅匹配板块本身</option>
+                </select>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>信息来源</legend>
+              <p class="field-help">历史回放使用本地样本。联网采集只使用已接通的来源。<a href="#sources">查看来源状态与授权</a></p>
+              <div id="source-options" class="option-grid"></div>
+            </fieldset>
+            <fieldset>
+              <legend>事件条件</legend>
+              <p class="field-help">事件类型可多选。留空时匹配全部类型。</p>
+              <div id="topic-options" class="option-grid"></div>
+              <label for="threshold" class="compact-label">提醒范围</label>
+              <select id="threshold" name="threshold"><option value="high">仅重要事件</option><option value="normal">全部匹配事件</option></select>
+            </fieldset>
+            <fieldset>
+              <legend>提醒方式</legend>
+              <label for="cadence">接收频率</label>
+              <select id="cadence" name="cadence"><option value="instant">命中后立即提醒</option><option value="digest">每日汇总（北京时间 20:00）</option></select>
+              <div class="option-grid channel-options">
+                <label class="monitor-option"><input type="checkbox" name="channels" value="site"> 站内通知</label>
+                <label class="monitor-option"><input type="checkbox" name="channels" value="email"> 邮件预览</label>
+              </div>
+            </fieldset>
+            <div class="form-actions">
+              <button type="submit" class="m-button primary">保存订阅</button>
+              <span id="rule-feedback" class="form-feedback" role="status"></span>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <section class="workspace-view" id="alerts" aria-labelledby="alerts-heading" hidden>
+        <header class="workspace-heading">
+          <div><h1 id="alerts-heading" tabindex="-1">资讯记录</h1><p>搜索采集结果，查看原文、发布时间和订阅命中原因。</p></div>
+        </header>
+        <section id="runtime-inbox-panel" class="runtime-inbox-panel" aria-labelledby="runtime-inbox-heading" hidden>
+          <div class="panel-heading"><h2 id="runtime-inbox-heading">本机联网资讯</h2><a href="#settings">管理采集</a></div>
+          <label for="runtime-inbox-filter">搜索联网资讯</label>
+          <input id="runtime-inbox-filter" type="search" placeholder="标题、股票代码或来源" maxlength="100">
+          <div id="runtime-inbox" class="alert-list"></div>
+        </section>
+        <form id="replay-form" class="monitor-panel replay-panel">
+          <label for="replay-rule">查看订阅的匹配范围</label>
+          <select id="replay-rule"><option value="">全部历史样本</option></select>
+          <div id="replay-scope" class="replay-scope" hidden></div>
+          <label id="replay-browse-control" class="monitor-option" hidden><input id="replay-browse" type="checkbox"> 显示该订阅标的的全部本地样本</label>
+          <label for="replay-select">历史样本</label>
+          <div class="replay-controls">
+            <select id="replay-select" name="event" required></select>
+            <button id="run-replay" type="submit" class="m-button primary">回放所选消息 <span aria-hidden="true">→</span></button>
+          </div>
+          <p id="replay-coverage" class="field-help" role="status"></p>
+          <div id="replay-original" class="replay-original" hidden></div>
+          <p id="replay-feedback" class="form-feedback" role="status"></p>
+        </form>
+        <div id="alert-list" class="alert-list" aria-label="回放通知"></div>
+      </section>
+
+      <section class="workspace-view" id="sources" aria-labelledby="sources-heading" hidden>
+        <header class="workspace-heading">
+          <div><h1 id="sources-heading" tabindex="-1">来源状态</h1><p>查看历史样本、接入限制和采集状态。</p></div>
+          <a class="m-button secondary" href="sources/index.html">打开完整来源目录 <span aria-hidden="true">↗</span></a>
+        </header>
+        <aside class="monitor-note">
+          <strong>公开资讯采集</strong>
+          <p>本机服务可采集上交所公告和 NVIDIA 新闻室 RSS。来源卡片会报告最近的采集结果。其他来源的历史样本可在资讯记录中回放。</p>
+          <p>股吧帖子需单独申请数据接口或授权供数。<a href="http://127.0.0.1:8742/#sources">打开本机运行版的来源设置</a></p>
+        </aside>
+        <section id="choice-access" class="monitor-panel source-access" aria-labelledby="choice-access-title" hidden>
+          <div class="panel-heading"><h2 id="choice-access-title">东方财富 Choice 接入</h2></div>
+          <p class="field-help" id="choice-access-status" role="status">正在读取本机接入状态。</p>
+          <p class="field-help">向 Choice 客服（400-620-1818）或客户经理申请量化接口试用，确认开通个股资讯查询（CFN / companynews）及 API Key 登录。开户后向客户经理确认密钥的签发入口和资讯配额。</p>
+          <div class="source-actions">
+            <a href="https://quantapi.eastmoney.com/vuepage/#/tryuse?from=web" target="_blank" rel="noopener noreferrer">申请量化接口试用 ↗</a>
+            <a href="https://quantapi.eastmoney.com/Download?from=web" target="_blank" rel="noopener noreferrer">下载官方 Python SDK ↗</a>
+            <a href="https://quantapi.eastmoney.com/Upload/EMQuantAPI_Python.html#接口配置" target="_blank" rel="noopener noreferrer">安装说明 ↗</a>
+          </div>
+          <button id="choice-check-sdk" class="m-button secondary" type="button">检查本机 SDK</button>
+          <form id="choice-key-form" method="post" action="/api/sources/choice/settings" class="monitor-form source-access-form" autocomplete="off">
+            <label for="choice-key">Choice 量化 API Key</label>
+            <input id="choice-key" name="key" type="password" maxlength="512" autocomplete="new-password">
+            <label class="monitor-option"><input type="checkbox" name="allowLocalUse"> 账号授权允许在本机保存和展示资讯元数据</label>
+            <button class="m-button secondary" type="submit">保存 Choice 设置</button>
+          </form>
+          <div class="monitor-form source-access-form">
+            <label for="choice-test-code">验证个股资讯的证券代码</label>
+            <input id="choice-test-code" type="text" maxlength="12" value="600162.SH" autocomplete="off">
+            <button id="choice-check-news" class="m-button primary" type="button">测试 Choice 资讯权限</button>
+          </div>
+          <p class="field-help">首次接入请用支持 API Key 的官方 SDK。密钥由 Windows 加密保存。Choice 资讯只在本机显示。</p>
+          <p id="choice-access-feedback" class="form-feedback" role="status"></p>
+        </section>
+        <div class="source-health" id="source-health"></div>
+      </section>
+
+      <section class="workspace-view" id="settings" aria-labelledby="settings-heading" hidden>
+        <header class="workspace-heading">
+          <div><h1 id="settings-heading" tabindex="-1">模型与通知</h1><p>选择自己的模型，查看通知渠道和配置状态。</p></div>
+        </header>
+        <aside id="runtime-file-help" class="monitor-note">
+          <strong>模型调用在本机运行版配置</strong>
+          <p>此文件页用于历史回放。可先导出已有订阅，再在本机运行版导入。服务尚未开启时，双击项目文件夹内的「启动本机监控台.cmd」。</p>
+          <div class="runtime-actions">
+            <button class="m-button secondary" id="export-monitor-rules" type="button">导出已有订阅</button>
+            <a class="m-button primary" href="http://127.0.0.1:8742/#settings">打开本机运行版</a>
+          </div>
+        </aside>
+        <section id="runtime-panel" class="runtime-panel" aria-label="本机模型与采集服务" hidden>
+          <section class="monitor-panel monitor-form" aria-labelledby="runtime-models-title">
+            <div class="panel-heading"><h2 id="runtime-models-title">已保存的模型</h2></div>
+            <div id="runtime-model-list"></div>
+            <form id="runtime-model-form" class="monitor-form" method="post" action="/api/models" autocomplete="off">
+              <h3 id="runtime-model-heading">添加模型</h3>
+              <input name="id" type="hidden">
+              <label for="runtime-model-label">配置名称（选填）</label>
+              <input id="runtime-model-label" name="label" type="text" maxlength="60" placeholder="例如 日常公告摘要">
+              <label for="runtime-model-provider">模型提供商</label>
+              <select id="runtime-model-provider" name="provider" required>
+                <option value="">请选择</option><option value="OpenAI">OpenAI</option><option value="智谱">智谱</option>
+              </select>
+              <label for="runtime-model-id">模型 ID</label>
+              <input id="runtime-model-id" name="model" type="text" maxlength="100" required placeholder="填写账号可调用的模型 ID">
+              <label for="runtime-model-key">API Key</label>
+              <input id="runtime-model-key" name="key" type="password" maxlength="512" autocomplete="new-password">
+              <p class="field-help">使用提供商的官方 API 地址。密钥由本机服务以当前 Windows 账户加密保存。编辑时可留空以保留原密钥。</p>
+              <p class="field-help">连接测试成功后可启用模型。模型只接收公开资讯的标题、时间和来源等元数据。</p>
+              <div class="runtime-actions">
+                <button class="m-button primary" id="runtime-model-submit" type="submit">保存新模型</button>
+                <button class="m-button secondary" id="runtime-model-cancel" type="button" hidden>取消编辑</button>
+              </div>
+            </form>
+            <p id="runtime-env-help" class="field-help" hidden>在此系统上，通过启动环境变量配置模型。参阅项目 README 的模型配置说明。</p>
+            <p class="form-feedback" id="runtime-model-feedback" role="status"></p>
+          </section>
+          <section class="monitor-panel monitor-form" aria-labelledby="runtime-agent-title">
+            <div class="panel-heading"><h2 id="runtime-agent-title">资讯采集 Agent</h2></div>
+            <p class="field-help">按订阅的标的和来源定时采集。已启用的模型会给公开资讯生成摘要和原文核对点。</p>
+            <label for="runtime-agent-interval">采集间隔</label>
+            <select id="runtime-agent-interval">
+              <option value="5">5 分钟</option><option value="15" selected>15 分钟</option>
+              <option value="30">30 分钟</option><option value="60">60 分钟</option>
+            </select>
+            <div id="runtime-agent-status"><p class="empty-copy">正在读取本机服务状态。</p></div>
+            <div class="runtime-actions">
+              <button id="runtime-scan-now" class="m-button primary" type="button">立即检查</button>
+              <button id="runtime-agent-toggle" class="m-button secondary" type="button">开启持续采集</button>
+              <button id="runtime-agent-sync" class="m-button secondary" type="button">同步订阅和间隔</button>
+            </div>
+            <p id="runtime-agent-feedback" class="form-feedback" role="status"></p>
+            <p class="field-help">本机服务运行时，关闭网页后仍会继续采集。修改订阅或间隔后可同步给后台。<a href="#alerts">查看联网资讯</a></p>
+            <div class="runtime-import">
+              <label for="import-monitor-rules">导入文件版订阅（选填）</label>
+              <input id="import-monitor-rules" type="file" accept=".json,application/json">
+              <p id="runtime-import-feedback" class="form-feedback" role="status"></p>
+            </div>
+          </section>
+        </section>
+        <form class="settings-grid" id="settings-form">
+          <section id="legacy-model-panel" class="monitor-panel monitor-form" aria-labelledby="model-heading">
+            <div class="panel-heading"><h2 id="model-heading">本地配置草稿</h2><span class="state-chip">仅保存草稿</span></div>
+            <label for="model-provider">模型提供商</label>
+            <select id="model-provider" name="provider">
+              <option value="">请选择</option><option value="OpenAI">OpenAI</option><option value="智谱">智谱</option>
+              <option value="DeepSeek">DeepSeek</option><option value="自定义兼容接口">自定义兼容接口</option>
+            </select>
+            <label for="model-id">模型 ID</label>
+            <input type="text" id="model-id" name="model" maxlength="100" placeholder="输入提供商给出的模型 ID">
+            <label for="model-endpoint">API 地址（自定义接口必填）</label>
+            <input type="url" id="model-endpoint" name="baseUrl" maxlength="300" placeholder="https://api.example.com/v1">
+            <p class="field-help">文件版可以保存配置草稿。密钥、连接测试和采集均在本机运行版使用。</p>
+          </section>
+          <section class="monitor-panel monitor-form" aria-labelledby="delivery-heading">
+            <div class="panel-heading"><h2 id="delivery-heading">通知渠道</h2><span class="state-chip">邮件仅预览</span></div>
+            <label for="email-recipient">预览收件地址（选填）</label>
+            <input type="email" id="email-recipient" name="recipient" maxlength="254" placeholder="demo@example.com">
+            <p class="field-help">地址仅保存在当前浏览器，供本机回放预览。</p>
+            <dl class="channel-state">
+              <div><dt>站内通知</dt><dd>可用 · 历史回放</dd></div>
+              <div><dt>邮件</dt><dd>待接入发信服务</dd></div>
+              <div><dt>App 推送</dt><dd>规划中</dd></div>
+            </dl>
+          </section>
+          <div class="form-actions settings-actions">
+            <button type="submit" class="m-button primary">保存设置</button>
+            <span id="settings-feedback" class="form-feedback" role="status"></span>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+</body>
+</html>

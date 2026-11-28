@@ -1,0 +1,540 @@
+"use strict";
+
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+const { randomUUID } = require("node:crypto");
+const { providers, requestModel, protectKey, unprotectKey } = require("./providers.cjs");
+const { fetchSseAnnouncements } = require("./sse.cjs");
+const { fetchNvidiaNews } = require("./nvidia.cjs");
+const { runChoiceSdk, choiceError, toChoiceEvents } = require("./choice.cjs");
+const { enrichmentPrompt, parseEnrichment } = require("./enrichment.cjs");
+
+const intervals = [5, 15, 30, 60];
+const defaultInterval = 15;
+const supportedSymbol = /^(?:60[0135]|68[89])[0-9]{3}$/;
+const choiceCodePattern = /^(?:(?:60[0135]|688)\d{3}\.SH|(?:00[0-3]|30[01])\d{3}\.SZ)$/;
+const choiceKeyPattern = /^[A-Za-z0-9._~+/-]{8,510}={0,2}$/;
+const modelIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
+const assetDir = path.resolve(__dirname, "../assets");
+const context = vm.createContext({ window: {} });
+for (const asset of ["monitor-data", "monitor-security-rows", "monitor-sh-rows", "monitor-sz-rows", "monitor-securities", "monitor-core"]) {
+  vm.runInContext(fs.readFileSync(path.join(assetDir, asset + ".js"), "utf8"), context, { filename: asset + ".js" });
+}
+const { monitorData: data, monitorSecurities: securities, monitorCore: core } = context.window;
+const publicSources = new Map([["sse", "上交所公告"], ["nvidia", "NVIDIA 新闻室"]]);
+const historicalSse = new Map(data.events.filter((event) => event.sourceId === "sse").map((event) => [
+  new URL(event.url).pathname.split("/").at(-1), event.summary,
+]));
+
+class AppError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function text(value, max) {
+  return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function selectedValues(values, allowed) {
+  if (!Array.isArray(values)) return [];
+  return [...new Set(values.filter((value) => allowed.includes(value)))];
+}
+
+function prepareRules(body, choiceAvailable) {
+  const customTargets = Array.isArray(body.customTargets) ? body.customTargets.slice(0, 60) : [];
+  const registry = securities.createRegistry(data, customTargets.filter((target) =>
+    choiceCodePattern.test(target?.symbol + "." + target?.market)
+  ).map((target) => ({ market: target.market, symbol: target.symbol, label: text(target.label, 70) })));
+  const picked = Array.isArray(body.rules) ? body.rules.slice(0, 100) : [];
+  const rules = [];
+  const jobs = new Map();
+  for (const request of picked) {
+    if (!request?.active || !Array.isArray(request.sources)) continue;
+    const possibleTargets = Array.isArray(request.targets) ? request.targets : [];
+    const targets = new Set();
+    const sources = new Set();
+    for (const id of possibleTargets) {
+      const target = registry.get(id);
+      if (!target) continue;
+      const { symbol, market } = target;
+      const code = symbol + "." + market;
+      if (request.sources.includes("sse") && market === "SH" && supportedSymbol.test(symbol)) {
+        jobs.set(symbol, { key: symbol, sourceId: "sse", symbol, market, code });
+        targets.add(target.id);
+        sources.add("sse");
+      }
+      if (request.sources.includes("nvidia") && market === "NASDAQ" && symbol === "NVDA") {
+        jobs.set("nvidia:NVDA", { key: "nvidia:NVDA", sourceId: "nvidia", symbol, market, code: "NASDAQ:NVDA" });
+        targets.add(target.id);
+        sources.add("nvidia");
+      }
+      if (choiceAvailable && request.sources.includes("choice") && choiceCodePattern.test(code)) {
+        const key = "choice:" + code;
+        jobs.set(key, { key, sourceId: "choice", symbol, market, code });
+        targets.add(target.id);
+        sources.add("choice");
+      }
+    }
+    if (!targets.size) continue;
+    rules.push({
+      name: text(request.name, 60) || "资讯订阅",
+      targets: [...targets],
+      sources: [...sources],
+      threshold: request.threshold === "high" ? "high" : "normal",
+      topics: selectedValues(request.topics, data.topics.map((topic) => topic.id)),
+    });
+  }
+  return { rules, jobs: [...jobs.values()], customTargets: registry.list().filter((target) => target.custom) };
+}
+
+function createRuntime({
+  stateDir,
+  fetchAnnouncements = fetchSseAnnouncements,
+  fetchPressReleases = fetchNvidiaNews,
+  choiceSdk = runChoiceSdk,
+  callModel = requestModel,
+  encrypt = protectKey,
+  decrypt = unprotectKey,
+  env = process.env,
+} = {}) {
+  if (!stateDir) throw Error("Missing local state directory");
+  fs.mkdirSync(stateDir, { recursive: true });
+  const statePath = path.join(stateDir, "runtime.json");
+  const blankAgent = {
+    enabled: false, rules: [], jobs: [], customTargets: [], lastScan: "", scannedSymbols: [],
+    latestPublication: "", lastError: "", lastResult: "", cursors: {}, sourceHealth: {}, intervalMinutes: defaultInterval,
+  };
+  const blankChoice = { cipher: "", sdkReady: null, allowLocalUse: false, state: "", verifiedAt: "", count: 0, lastCode: "" };
+  let state = { models: [], activeModelId: "", inbox: [], agent: blankAgent, choice: blankChoice };
+  if (fs.existsSync(statePath)) {
+    const read = JSON.parse(fs.readFileSync(statePath, "utf8"));
+    state = { ...state, ...read, agent: { ...blankAgent, ...read.agent }, choice: { ...blankChoice, ...read.choice } };
+    if (!Array.isArray(read.agent?.jobs) && Array.isArray(read.agent?.symbols)) {
+      state.agent.jobs = read.agent.symbols.filter((symbol) => supportedSymbol.test(symbol)).map((symbol) => ({
+        key: symbol, sourceId: "sse", symbol, market: "SH", code: symbol + ".SH",
+      }));
+    }
+  }
+  if (!intervals.includes(state.agent.intervalMinutes)) state.agent.intervalMinutes = defaultInterval;
+  const envProvider = { openai: "OpenAI", zhipu: "智谱", "智谱": "智谱" }[String(env.NEWS_AGENT_MODEL_PROVIDER || "").toLowerCase()];
+  const envModelId = text(env.NEWS_AGENT_MODEL_ID, 101);
+  const envKey = env.NEWS_AGENT_MODEL_API_KEY;
+  const environmentModel = typeof envProvider === "string" && modelIdPattern.test(envModelId) && /^[!-~]{8,512}$/.test(envKey || "")
+    ? { id: "environment", provider: envProvider, model: envModelId, environment: true,
+      label: "环境变量配置", testedAt: "", lastError: "" }
+    : null;
+  let running = false;
+  let closed = false;
+  let timer;
+  let nextScan = "";
+  let choiceBusy = false;
+
+  function changeState(edit) {
+    const next = structuredClone(state);
+    edit(next);
+    const temporary = statePath + ".tmp";
+    fs.writeFileSync(temporary, JSON.stringify(next, null, 2), { encoding: "utf8", mode: 0o600 });
+    fs.renameSync(temporary, statePath);
+    state = next;
+  }
+
+  function status() {
+    const { enabled, lastScan, lastError, lastResult, scannedSymbols, latestPublication, rules, intervalMinutes, sourceHealth } = state.agent;
+    return {
+      version: 1,
+      source: "sse",
+      commercial: { choice: choiceStatus() },
+      modelProviders: Object.fromEntries(Object.entries(providers).map(([id, provider]) => [id, {
+        baseUrl: provider.baseUrl, defaultModel: provider.defaultModel,
+      }])),
+      browserKeyStorage: process.platform === "win32",
+      models: allModels().map(({ id, provider, model, label, cipher, testedAt, lastError, environment }) => ({
+        id, provider, model, label, hasKey: Boolean(cipher || environment), testedAt, lastError, environment: Boolean(environment),
+      })),
+      activeModelId: modelReady()?.id ?? "",
+      agent: {
+        enabled, intervalMinutes, lastScan, lastError, lastResult, scannedSymbols, latestPublication, nextScan,
+        configuredRules: rules.length, running, sourceHealth,
+      },
+      inbox: [...state.inbox].reverse().slice(0, 60),
+    };
+  }
+
+  function choiceStatus() {
+    const { sdkReady, cipher, allowLocalUse, state: result, verifiedAt, count, lastCode, errorCode } = state.choice;
+    const hasKey = Boolean(cipher);
+    const available = sdkReady === true && hasKey && allowLocalUse && result === "verified";
+    const step = sdkReady === false ? "sdk-missing" : sdkReady === null ? "unchecked"
+      : !hasKey ? "awaiting-key" : !allowLocalUse ? "awaiting-scope" : result || "awaiting-test";
+    return {
+      state: step, sdkReady: sdkReady === true, hasKey, allowLocalUse, available, verifiedAt, count, lastCode, errorCode,
+    };
+  }
+
+  async function inspectChoice() {
+    return withChoiceSession(async () => {
+      const result = await choiceSdk({ action: "inspect" });
+      changeState((next) => {
+        if (typeof result.sdkReady === "boolean") next.choice.sdkReady = result.sdkReady;
+      });
+      if (result.state === "format-error") throw new AppError(502, choiceError(result));
+    });
+  }
+
+  function saveChoice(body) {
+    if (choiceBusy) throw new AppError(409, "Choice 正在检查，请稍后再试。");
+    const key = typeof body.key === "string" ? body.key.trim() : "";
+    if (key && !choiceKeyPattern.test(key)) throw new AppError(400, "请输入官方量化接口 API Key。");
+    if (!key && !state.choice.cipher) throw new AppError(400, "请填写 Choice 量化接口 API Key。");
+    let cipher = state.choice.cipher;
+    if (key) {
+      try { cipher = encrypt(key); } catch (error) { throw new AppError(500, error.message); }
+    }
+    changeState((next) => {
+      next.choice.cipher = cipher;
+      next.choice.allowLocalUse = body.allowLocalUse === true;
+      if (key) Object.assign(next.choice, { state: "", verifiedAt: "", count: 0, lastCode: "", errorCode: null });
+    });
+  }
+
+  async function withChoiceSession(task) {
+    if (choiceBusy) throw new AppError(409, "Choice 已有一项请求正在执行，请稍后再试。");
+    choiceBusy = true;
+    try { return await task(); }
+    finally { choiceBusy = false; }
+  }
+
+  async function probeChoice(body) {
+    const code = text(body.code, 12).toUpperCase();
+    if (!choiceCodePattern.test(code)) throw new AppError(400, "请填写沪深 A 股代码，例如 600162.SH。");
+    if (!state.choice.cipher) throw new AppError(400, "请先保存 Choice 量化接口 API Key。");
+    if (!state.choice.allowLocalUse) throw new AppError(400, "请先确认该账号的资讯可用于本机应用。");
+    return withChoiceSession(async () => {
+      const result = await choiceSdk({ action: "probe", key: decrypt(state.choice.cipher), code, count: 5 });
+      if (result.state === "verified" && (!Array.isArray(result.rows) || !result.rows.length)) result.state = "format-error";
+      changeState((next) => {
+        if (typeof result.sdkReady === "boolean") next.choice.sdkReady = result.sdkReady;
+        next.choice.state = result.state;
+        next.choice.lastCode = code;
+        next.choice.errorCode = Number.isSafeInteger(result.errorCode) ? result.errorCode : null;
+        next.choice.count = result.state === "verified" ? result.rows.length : 0;
+        next.choice.verifiedAt = result.state === "verified" ? new Date().toISOString() : "";
+      });
+    });
+  }
+
+  async function fetchJob(job) {
+    if (job.sourceId === "sse") return fetchAnnouncements(job.symbol);
+    if (job.sourceId === "nvidia") return fetchPressReleases(job.symbol);
+    if (!choiceStatus().available) throw new Error("Choice 尚未验证资讯权限。");
+    return withChoiceSession(async () => {
+      const result = await choiceSdk({ action: "query", key: decrypt(state.choice.cipher), code: job.code, count: 20 });
+      if (result.state === "empty") return [];
+      if (result.state === "sdk-missing" || result.state === "login-failed") {
+        changeState((next) => {
+          if (typeof result.sdkReady === "boolean") next.choice.sdkReady = result.sdkReady;
+          next.choice.state = result.state;
+          next.choice.errorCode = Number.isSafeInteger(result.errorCode) ? result.errorCode : null;
+          next.choice.verifiedAt = "";
+        });
+      }
+      if (result.state !== "verified" || !Array.isArray(result.rows)) throw new Error(choiceError(result));
+      if (!choiceStatus().available) return [];
+      return toChoiceEvents(result.rows, job.market, job.symbol);
+    });
+  }
+
+  function allModels() {
+    return environmentModel ? [environmentModel, ...state.models] : state.models;
+  }
+
+  function findModel(id) {
+    const found = allModels().find((model) => model.id === id);
+    if (!found) throw new AppError(404, "没有找到这条模型配置。");
+    return found;
+  }
+
+  function modelReady() {
+    return state.models.find((model) => model.id === state.activeModelId && model.testedAt) ?? environmentModel;
+  }
+
+  function modelKey(configured) {
+    return configured.environment ? envKey : decrypt(configured.cipher);
+  }
+
+  function saveModel(body) {
+    const previous = body.id ? findModel(body.id) : null;
+    if (previous?.environment) throw new AppError(400, "请在启动环境中修改这一模型配置。");
+    const provider = text(body.provider, 30);
+    const model = text(body.model, 100);
+    if (!Object.hasOwn(providers, provider) || !modelIdPattern.test(model)) {
+      throw new AppError(400, "请选择本地服务支持的提供商并填写有效模型 ID。");
+    }
+    const key = typeof body.key === "string" ? body.key.trim() : "";
+    if (key && !/^[!-~]{8,512}$/.test(key)) throw new AppError(400, "API Key 的格式不正确。");
+    if (!key && (!previous || previous.provider !== provider)) {
+      throw new AppError(400, "新增配置或更换提供商时需要填写该提供商的 API Key。");
+    }
+    if (!previous && state.models.length >= 30) throw new AppError(400, "已达到本机配置数量上限。");
+    const changed = !previous || Boolean(key) || previous.provider !== provider || previous.model !== model;
+    let cipher = previous?.cipher;
+    if (key) {
+      try { cipher = encrypt(key); } catch (error) { throw new AppError(500, error.message); }
+    }
+    const updated = {
+      id: previous?.id ?? randomUUID(), label: text(body.label, 60) || model, provider, model, cipher,
+      testedAt: changed ? "" : previous.testedAt,
+      lastError: changed ? "" : previous.lastError,
+    };
+    changeState((next) => {
+      next.models = next.models.filter((entry) => entry.id !== updated.id);
+      next.models.push(updated);
+      if (changed && updated.id === next.activeModelId) {
+        next.activeModelId = "";
+      }
+    });
+    if (!state.agent.enabled) schedule();
+  }
+
+  async function testModel(body) {
+    const configured = findModel(body.id);
+    let errorMessage = "";
+    try {
+      await callModel({
+        provider: configured.provider, model: configured.model, key: modelKey(configured),
+        prompt: "这是 API 连接测试。请只回复「连接成功」。",
+      });
+    } catch (error) {
+      errorMessage = text(error.message, 240) || "模型调用失败。";
+    }
+    const current = findModel(body.id);
+    if (current.cipher !== configured.cipher || current.provider !== configured.provider || current.model !== configured.model) {
+      throw new AppError(409, "测试期间配置已更改，请重新测试。");
+    }
+    if (configured.environment) {
+      configured.lastError = errorMessage;
+      configured.testedAt = errorMessage ? "" : new Date().toISOString();
+    } else changeState((next) => {
+      const tested = next.models.find((entry) => entry.id === configured.id);
+      tested.lastError = errorMessage;
+      tested.testedAt = errorMessage ? "" : new Date().toISOString();
+      if (errorMessage && configured.id === next.activeModelId) {
+        next.activeModelId = "";
+      }
+    });
+    if (errorMessage) {
+      if (!state.agent.enabled) schedule();
+      throw new AppError(502, errorMessage);
+    }
+  }
+
+  function activateModel(body) {
+    const configured = findModel(body.id);
+    if (!configured.testedAt) throw new AppError(400, "请先测试该配置，成功后再设为自动分析所用模型。");
+    changeState((next) => { next.activeModelId = configured.id; });
+  }
+
+  function validateScope(scope) {
+    if (!scope.rules.length || !scope.jobs.length) {
+      throw new AppError(400, "请启用可联网的订阅，例如英伟达与 NVIDIA 新闻室，或沪市个股与上海证券交易所。");
+    }
+    if (scope.jobs.length > 10) throw new AppError(400, "本机试运行每轮最多检查 10 个来源与标的组合，请缩小订阅范围。");
+  }
+
+  function updateAgent(body) {
+    const enabled = body.enabled === true;
+    const scope = enabled ? prepareRules(body, choiceStatus().available) : null;
+    if (enabled) validateScope(scope);
+    const intervalMinutes = body.intervalMinutes ?? state.agent.intervalMinutes;
+    if (!intervals.includes(intervalMinutes)) throw new AppError(400, "请从支持的采集间隔中选择。");
+    const startNow = enabled && !state.agent.enabled;
+    changeState((next) => {
+      next.agent.enabled = enabled;
+      next.agent.intervalMinutes = intervalMinutes;
+      if (scope) Object.assign(next.agent, scope);
+    });
+    schedule(startNow);
+  }
+
+  function syncRules(body) {
+    if (!state.agent.enabled) return;
+    const scope = prepareRules(body, choiceStatus().available);
+    if (scope.rules.length) validateScope(scope);
+    const intervalMinutes = body.intervalMinutes ?? state.agent.intervalMinutes;
+    if (!intervals.includes(intervalMinutes)) throw new AppError(400, "请从支持的采集间隔中选择。");
+    const intervalChanged = intervalMinutes !== state.agent.intervalMinutes;
+    changeState((next) => {
+      Object.assign(next.agent, scope);
+      next.agent.intervalMinutes = intervalMinutes;
+      if (!scope.rules.length) next.agent.enabled = false;
+    });
+    if (intervalChanged || !state.agent.enabled) schedule();
+  }
+
+  async function analyzeInbox(limit, manual) {
+    const pending = state.inbox.filter((item) =>
+      publicSources.has(item.event.sourceId) &&
+      (["pending", "skipped"].includes(item.analysisStatus) ||
+        (item.analysisStatus === "failed" && (item.analysisAttempts ?? 1) < 3))
+    ).reverse().slice(0, limit);
+    for (const item of pending) {
+      if (!manual && !state.agent.enabled) break;
+      const configured = modelReady();
+      if (!configured) break;
+      let analysis = "";
+      let analysisVerify = "";
+      let analysisError = "";
+      try {
+        const result = parseEnrichment(await callModel({
+          provider: configured.provider, model: configured.model, key: modelKey(configured),
+          ...enrichmentPrompt(item.event, publicSources.get(item.event.sourceId)),
+        }));
+        analysis = result.summary;
+        analysisVerify = result.verify;
+      } catch (error) {
+        analysisError = text(error.message, 240) || "模型未完成该条分析。";
+      }
+      changeState((next) => {
+        const record = next.inbox.find((entry) => entry.id === item.id);
+        if (record) Object.assign(record, {
+          analysis, analysisVerify, analysisError, analysisStatus: analysis ? "processed" : "failed",
+          modelUsed: configured.model, analysisAttempts: (record.analysisAttempts ?? 0) + 1,
+        });
+      });
+      if (analysisError) break;
+    }
+  }
+
+  async function scan(scope, manual = false) {
+    validateScope(scope);
+    if (running) throw new AppError(409, "正在执行另一轮采集。");
+    running = true;
+    const refreshed = new Map();
+    const errors = [];
+    const observations = new Map();
+    try {
+      for (const job of scope.jobs) {
+        if (closed || (!manual && !state.agent.enabled)) break;
+        const health = observations.get(job.sourceId) ?? { checked: 0, succeeded: 0, records: 0, error: "" };
+        observations.set(job.sourceId, health);
+        health.checked += 1;
+        try {
+          const rows = await fetchJob(job);
+          if (!Array.isArray(rows)) throw new Error("来源未返回有效记录。");
+          refreshed.set(job.key, { job, rows });
+          health.succeeded += 1;
+          health.records += rows.length;
+        } catch (error) {
+          health.error = text(error.message, 180) || "来源请求失败。";
+          errors.push(job.code + "：" + health.error);
+        }
+      }
+      if (closed) return;
+      const currentScope = manual ? scope : state.agent;
+      const currentJobs = new Set(currentScope.jobs.map((job) => job.key));
+      const registry = securities.createRegistry(data, currentScope.customTargets);
+      const seen = new Set(state.inbox.map(({ id }) => id));
+      const candidates = new Map();
+      const enabledSources = data.sources.map((source) => source.id === "choice"
+        ? { ...source, selectable: choiceStatus().available } : source);
+      const interrupted = !manual && !state.agent.enabled;
+      let firstBaseline = false;
+      for (const [key, { rows }] of refreshed) {
+        if (!currentJobs.has(key)) continue;
+        const baseline = state.agent.cursors[key];
+        if (!baseline) firstBaseline = true;
+        if (interrupted) continue;
+        let firstHits = 0;
+        for (const event of rows) {
+          if (!manual && !baseline && firstHits >= 3) break;
+          if (seen.has(event.id) || (!manual && baseline?.includes(event.id))) continue;
+          const matching = currentScope.rules.filter((rule) =>
+            core.matchingEvents({ ...data, sources: enabledSources, events: [event], securityRegistry: registry }, rule).length
+          );
+          if (!matching.length) continue;
+          firstHits += 1;
+          const filename = new URL(event.url).pathname.split("/").at(-1);
+          const summary = event.sourceId === "sse" ? historicalSse.get(filename) ?? event.summary : event.summary;
+          const hits = matching.map((rule) => rule.name);
+          const prior = candidates.get(event.id);
+          if (prior) {
+            prior.hits = [...new Set([...prior.hits, ...hits])];
+            prior.securities = [...prior.securities, ...event.securities];
+          } else {
+            candidates.set(event.id, { ...event, summary, hits });
+          }
+        }
+      }
+      const sorted = [...candidates.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
+      const rows = manual ? sorted.slice(0, 20) : sorted;
+      const latest = [...refreshed.values()].flatMap(({ rows }) => rows.map((event) => event.timestamp))
+        .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
+      changeState((next) => {
+        for (const [key, { rows: events }] of refreshed) {
+          if (!currentJobs.has(key)) continue;
+          if ((!manual && !interrupted) || !next.agent.cursors[key]) {
+            next.agent.cursors[key] = [...new Set([
+              ...events.map((event) => event.id),
+              ...(next.agent.cursors[key] ?? []),
+            ])].slice(0, 240);
+          }
+        }
+        const addedAt = new Date().toISOString();
+        for (const { hits, ...event } of [...rows].reverse()) {
+          next.inbox.push({
+            id: event.id, event, hits, addedAt, publishedAt: event.displayTime, analysis: "", analysisError: "",
+            analysisStatus: event.sourceId === "choice" ? "local-only" : modelReady() ? "pending" : "skipped",
+          });
+        }
+        next.inbox = next.inbox.slice(-180);
+        for (const [sourceId, observation] of observations) {
+          next.agent.sourceHealth[sourceId] = {
+            ...observation, lastAttempt: addedAt,
+            lastSuccess: observation.succeeded ? addedAt : next.agent.sourceHealth[sourceId]?.lastSuccess ?? "",
+          };
+        }
+        next.agent.lastScan = addedAt;
+        next.agent.scannedSymbols = [...new Set([...refreshed.values()].map(({ job }) => job.code))];
+        next.agent.latestPublication = latest ?? "";
+        next.agent.lastError = errors.join(" · ").slice(0, 700);
+        next.agent.lastResult = "成功读取 " + refreshed.size + " 个来源与标的组合，新增 " + rows.length + " 条命中。";
+        if (!manual && firstBaseline && !interrupted) next.agent.lastResult += " 首轮每个来源与标的组合最多收录三条，后续跟踪新增。";
+        if (manual && !rows.length && refreshed.size) next.agent.lastResult += " 暂无符合条件且未收录的资讯。";
+      });
+      if (!interrupted) await analyzeInbox(3, manual);
+    } finally {
+      running = false;
+    }
+  }
+
+  function schedule(startNow = false) {
+    clearTimeout(timer);
+    nextScan = "";
+    if (closed || !state.agent.enabled) return;
+    const wait = startNow ? 1000 : state.agent.intervalMinutes * 60_000;
+    nextScan = new Date(Date.now() + wait).toISOString();
+    timer = setTimeout(async () => {
+      try { if (!running) await scan(state.agent); }
+      catch (error) {
+        changeState((next) => { next.agent.lastError = "定时采集未完成。"; });
+      } finally { schedule(); }
+    }, wait);
+    timer.unref();
+  }
+
+  function close() {
+    closed = true;
+    clearTimeout(timer);
+  }
+
+  if (state.agent.enabled) schedule(true);
+  return {
+    status, saveModel, testModel, activateModel, inspectChoice, saveChoice, probeChoice, updateAgent, syncRules, close,
+    scanNow: (body) => scan(prepareRules(body, choiceStatus().available), true),
+  };
+}
+
+module.exports = { createRuntime, AppError };

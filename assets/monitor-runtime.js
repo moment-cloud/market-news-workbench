@@ -1,0 +1,409 @@
+(() => {
+  "use strict";
+
+  const get = (id) => document.getElementById(id);
+  const panel = get("runtime-panel");
+  const inboxPanel = get("runtime-inbox-panel");
+  const help = get("runtime-file-help");
+  const form = get("runtime-model-form");
+  const localService = window.location.origin === "http://127.0.0.1:8742";
+
+  if (help) help.hidden = localService;
+  if (panel) panel.hidden = !localService;
+  if (inboxPanel) inboxPanel.hidden = !localService;
+  if (!localService) {
+    form?.remove();
+    return;
+  }
+  if (!panel || !form) return;
+  get("legacy-model-panel").hidden = true;
+
+  const modelList = get("runtime-model-list");
+  const modelFeedback = get("runtime-model-feedback");
+  const cancelEdit = get("runtime-model-cancel");
+  const agentToggle = get("runtime-agent-toggle");
+  const scanNow = get("runtime-scan-now");
+  const agentSync = get("runtime-agent-sync");
+  const interval = get("runtime-agent-interval");
+  const agentStatus = get("runtime-agent-status");
+  const agentFeedback = get("runtime-agent-feedback");
+  const inbox = get("runtime-inbox");
+  const inboxFilter = get("runtime-inbox-filter");
+  const sourceLabels = new Map([
+    ["sse", "上交所公告"], ["nvidia", "NVIDIA 新闻室"], ["choice", "Choice 资讯"],
+  ]);
+  const field = (name) => form.elements.namedItem(name);
+  const timeFormat = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "short",
+  });
+  const analysisStates = {
+    pending: "待进行模型分析",
+    skipped: "未使用模型分析",
+    failed: "模型分析暂不可用",
+    "local-only": "只在本机显示",
+  };
+
+  let runtime;
+  let mutating = false;
+  let refreshing = false;
+  let requestVersion = 0;
+  let intervalDirty = false;
+
+  function node(tag, className = "", text = "") {
+    const element = document.createElement(tag);
+    if (className) element.className = className;
+    element.textContent = text;
+    return element;
+  }
+
+  function button(label, listener, disabled) {
+    const control = node("button", "m-button secondary", label);
+    control.type = "button";
+    control.disabled = disabled;
+    control.addEventListener("click", listener);
+    return control;
+  }
+
+  function feedback(element, text, error = false) {
+    element.textContent = text;
+    element.classList.toggle("error", error);
+  }
+
+  function displayTime(value) {
+    if (!value) return "";
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? "" : timeFormat.format(date) + " 北京时间";
+  }
+
+  function mainOriginal(value) {
+    try {
+      const url = new URL(value);
+      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return null;
+      const link = node("a", "", "打开来源原文 ↗");
+      link.href = url.href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      return link;
+    } catch {
+      return null;
+    }
+  }
+
+  function redact(value, secret = "") {
+    if (typeof value !== "string") return "";
+    const text = secret ? value.split(secret).join("[凭据已隐藏]") : value;
+    return text.trim().slice(0, 500);
+  }
+
+  async function fetchRuntime(path, payload, submittedKey = "") {
+    let response;
+    try {
+      response = await fetch(path, {
+        method: payload ? "POST" : "GET",
+        headers: payload ? { "Content-Type": "application/json", Accept: "application/json" } : { Accept: "application/json" },
+        ...(payload ? { body: JSON.stringify(payload) } : {}),
+        mode: "same-origin",
+        credentials: "same-origin",
+        redirect: "error",
+        cache: "no-store",
+      });
+    } catch {
+      throw new Error("连接不到本机服务，请重新启动本机监控台。");
+    }
+    const body = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new Error(redact(body?.error, submittedKey) || "本机服务返回错误（" + response.status + "）。");
+    }
+    if (body?.version !== 1 || body.source !== "sse" || !Array.isArray(body.models) || !body.agent || !Array.isArray(body.inbox)) {
+      throw new Error("本机服务返回了无法读取的运行状态。");
+    }
+    return body;
+  }
+
+  function editModel(model) {
+    field("id").value = model?.id ?? "";
+    field("label").value = model?.label ?? "";
+    field("provider").value = model?.provider ?? "";
+    field("model").value = model?.model ?? "";
+    field("key").value = "";
+    field("key").required = !model?.hasKey;
+    cancelEdit.hidden = !model;
+    const heading = get("runtime-model-heading");
+    const submit = get("runtime-model-submit");
+    if (heading) heading.textContent = model ? "编辑模型" : "添加模型";
+    if (submit) submit.textContent = model ? "保存修改" : "保存新模型";
+  }
+
+  function renderModels() {
+    const locked = mutating || !runtime;
+    for (const input of form.elements) input.disabled = locked;
+    if (!runtime) return;
+    form.hidden = !runtime.browserKeyStorage;
+    get("runtime-env-help").hidden = runtime.browserKeyStorage;
+    const modelCards = runtime.models.map((model) => {
+      const active = runtime.activeModelId === model.id;
+      const card = node("article", "runtime-model-card");
+      const title = node("div", "rule-row-title");
+      title.append(node("strong", "", model.label || model.model));
+      if (active) title.append(node("span", "state-chip enabled", "当前分析模型"));
+      const tested = displayTime(model.testedAt);
+      const state = tested ? "测试通过 · " + tested :
+        model.environment ? "从启动环境读取" : !model.hasKey ? "未保存 API Key" : "还未通过连接测试";
+      const actions = node("div", "runtime-actions");
+      actions.append(
+        button("编辑", () => {
+          editModel(model);
+          feedback(modelFeedback, "");
+          field("label").focus();
+        }, locked || model.environment),
+        button("测试连接（消耗 API 额度）", () => mutate(
+          "/api/models/test", { id: model.id }, modelFeedback, "正在发送一条测试请求…", "模型连接测试通过。"
+        ), locked || !model.hasKey),
+        button("设为分析模型", () => mutate(
+          "/api/models/activate", { id: model.id }, modelFeedback, "正在切换模型…", "已切换分析模型。"
+        ), locked || active || !model.hasKey || !tested)
+      );
+      card.append(title, node("p", "", model.provider + " · " + model.model), node("p", "", state));
+      if (model.lastError) card.append(node("p", "runtime-error", redact(model.lastError)));
+      card.append(actions);
+      return card;
+    });
+    modelList.replaceChildren(...modelCards);
+    if (!modelCards.length) modelList.append(node("p", "empty-copy", "还没有保存模型。"));
+  }
+
+  function statusEntry(label, value) {
+    const entry = node("div");
+    entry.append(node("dt", "", label), node("dd", "", String(value)));
+    return entry;
+  }
+
+  function renderAgent() {
+    const state = runtime?.agent;
+    const locked = mutating || !state || state.running;
+    const activeModel = runtime?.models.find((model) => model.id === runtime.activeModelId);
+    const testedModel = activeModel?.hasKey && activeModel.testedAt;
+    agentToggle.disabled = mutating || !state;
+    scanNow.disabled = locked;
+    interval.disabled = mutating || !state;
+    if (agentSync) agentSync.disabled = locked || !state?.enabled;
+    if (!state) return;
+    if (!intervalDirty) interval.value = String(state.intervalMinutes);
+
+    agentToggle.textContent = state.enabled ? "停止持续采集" : "开启持续采集";
+    const status = state.running ? "正在扫描" : state.enabled ? "持续采集已开启" : "持续采集已停止";
+    const facts = node("dl", "runtime-facts");
+    facts.append(statusEntry("采集状态", status));
+    if (state.intervalMinutes) facts.append(statusEntry("检查间隔", String(state.intervalMinutes) + " 分钟"));
+    if (Number.isFinite(state.configuredRules)) facts.append(statusEntry("持续采集订阅", state.configuredRules));
+    if (displayTime(state.lastScan)) facts.append(statusEntry("最近检查", displayTime(state.lastScan)));
+    if (state.enabled && displayTime(state.nextScan)) facts.append(statusEntry("下次检查", displayTime(state.nextScan)));
+    const symbolCount = Array.isArray(state.scannedSymbols) ? state.scannedSymbols.length : state.scannedSymbols;
+    if (Number.isFinite(symbolCount)) facts.append(statusEntry("最近检查标的", symbolCount));
+    if (typeof state.latestPublication === "string" && state.latestPublication) {
+      facts.append(statusEntry("来源最新发布日期", state.latestPublication.slice(0, 10)));
+    }
+    if (state.lastResult) facts.append(statusEntry("检查结果", redact(state.lastResult)));
+    agentStatus.replaceChildren(facts);
+    if (state.lastError) agentStatus.append(node("p", "runtime-error", redact(state.lastError)));
+    if (!testedModel && !activeModel?.environment) {
+      agentStatus.append(node("p", "field-help", "采集可独立运行。启用模型后，公开资讯会附上摘要和核对点。"));
+    }
+  }
+
+  function renderInbox() {
+    if (!inbox || !runtime) return;
+    const terms = inboxFilter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    const visible = runtime.inbox.filter(({ event }) => {
+      const text = [event.title, sourceLabels.get(event.sourceId),
+        ...(event.securities ?? []).flatMap(({ market, symbol }) => [symbol, symbol + "." + market, market + ":" + symbol]),
+      ].join(" ").toLowerCase();
+      return terms.every((term) => text.includes(term));
+    });
+    const cards = visible.map((item) => {
+      const event = item.event ?? {};
+      const article = node("article", "monitor-panel alert-card");
+      const published = event.displayTime || displayTime(item.publishedAt);
+      const headline = node("div", "alert-top");
+      const securities = Array.isArray(event.securities) ? event.securities
+        .filter((security) => security?.market && security?.symbol)
+        .map((security) => String(security.symbol) + "." + String(security.market)) : [];
+      headline.append(node("span", "state-chip enabled", sourceLabels.get(event.sourceId) ?? "联网资讯"));
+      if (securities.length) headline.append(node("span", "", securities.join("、")));
+      article.append(headline, node("h3", "", event.title || "来源记录"));
+      if (published) article.append(node("p", "", "发布时间 · " + published));
+      if (displayTime(item.addedAt)) article.append(node("p", "", "采集时间 · " + displayTime(item.addedAt)));
+      if (event.summary) article.append(node("p", "", event.summary));
+      if (Array.isArray(item.hits) && item.hits.length) {
+        const hits = item.hits.filter((value) => typeof value === "string");
+        if (hits.length) article.append(node("p", "", "命中订阅 · " + hits.join("、")));
+      }
+      const analysis = typeof item.analysis === "string" ? item.analysis.trim() : "";
+      if (analysis) {
+        const summary = node("div", "runtime-analysis");
+        summary.append(node("strong", "", "模型摘要" + (item.modelUsed ? " · " + item.modelUsed : "")), node("p", "", analysis));
+        if (item.analysisVerify) summary.append(node("p", "", "原文核对点 · " + item.analysisVerify));
+        article.append(summary);
+      }
+      if (item.analysisError) {
+        article.append(node("p", "runtime-error", "模型分析 · " + redact(item.analysisError)));
+      } else if (!analysis && analysisStates[item.analysisStatus]) {
+        article.append(node("p", "field-help", analysisStates[item.analysisStatus]));
+      }
+      const original = mainOriginal(event.url);
+      if (original) {
+        const links = node("p", "alert-links");
+        links.append(original);
+        article.append(links);
+      }
+      return article;
+    });
+    inbox.replaceChildren(...cards);
+    if (!cards.length) {
+      const message = terms.length ? "没有符合搜索条件的联网资讯。" : "暂无联网资讯。请先启用订阅，再在「模型与通知」立即检查。";
+      inbox.append(node("p", "monitor-panel empty-copy", message));
+    }
+  }
+
+  function renderSourceHealth() {
+    for (const id of ["sse", "nvidia"]) {
+      const card = document.querySelector('[data-source-id="' + id + '"]');
+      if (!card) continue;
+      const check = runtime.agent.sourceHealth?.[id];
+      const status = card.querySelector(".state-chip");
+      status.textContent = !check ? "可联网" : !check.succeeded ? "最近检查失败" :
+        check.succeeded < check.checked ? "部分检查失败" : "最近检查成功";
+      status.classList.toggle("enabled", !check || check.succeeded === check.checked);
+      const line = card.querySelector(".source-check");
+      line.textContent = check ? [
+        "最近检查 " + displayTime(check.lastAttempt),
+        "读取 " + check.records + " 条来源记录",
+        check.error,
+        !check.succeeded && check.lastSuccess ? "最近成功 " + displayTime(check.lastSuccess) : "",
+      ].filter(Boolean).join(" · ") : "";
+    }
+  }
+
+  function renderOverview() {
+    const featured = runtime.inbox[0];
+    get("overview-inbox-count").textContent = runtime.inbox.length + " 条可查看";
+    if (!featured) return;
+    const { event } = featured;
+    get("featured-source").textContent = sourceLabels.get(event.sourceId) ?? "联网资讯";
+    get("featured-title").textContent = event.title;
+    get("featured-detail").textContent = featured.hits?.length ? "命中订阅 · " + featured.hits.join("、") : "";
+    const time = get("featured-time");
+    time.textContent = event.displayTime;
+    time.dateTime = event.timestamp;
+    time.hidden = !event.displayTime;
+  }
+
+  function render() {
+    renderModels();
+    renderAgent();
+    renderInbox();
+    if (runtime) {
+      window.renderMonitorChoiceAccess?.(runtime.commercial?.choice);
+      renderSourceHealth();
+      renderOverview();
+      const active = runtime.models.find((model) => model.id === runtime.activeModelId);
+      get("workspace-mode").textContent = "本机运行版";
+      get("overview-agent").textContent = runtime.agent.enabled ? "持续采集已开启" : "可按需检查";
+      get("overview-model").textContent = active ? active.provider + " · " + active.model : "待测试并启用";
+    }
+  }
+
+  async function refresh() {
+    if (mutating || refreshing) return;
+    refreshing = true;
+    const version = ++requestVersion;
+    try {
+      const next = await fetchRuntime("/api/runtime");
+      if (version !== requestVersion) return;
+      if (!runtime || modelFeedback.dataset.connection === "failed") {
+        feedback(modelFeedback, "");
+        delete modelFeedback.dataset.connection;
+      }
+      // Keep the current controls and keyboard focus when a poll returns unchanged data.
+      if (JSON.stringify(runtime) !== JSON.stringify(next)) {
+        runtime = next;
+        render();
+      }
+    } catch (error) {
+      if (version !== requestVersion) return;
+      modelFeedback.dataset.connection = "failed";
+      feedback(modelFeedback, error.message, true);
+    } finally {
+      refreshing = false;
+    }
+  }
+
+  async function mutate(path, payload, message, waiting, success, afterSuccess, submittedKey = "") {
+    if (mutating || !runtime) return;
+    mutating = true;
+    requestVersion++;
+    feedback(message, waiting);
+    render();
+    try {
+      runtime = await fetchRuntime(path, payload, submittedKey);
+      afterSuccess?.();
+      feedback(message, success);
+    } catch (error) {
+      feedback(message, error.message, true);
+    } finally {
+      mutating = false;
+      render();
+    }
+  }
+
+  function withSubscriptions(action, enabled) {
+    const subscribe = window.getMonitorSubscriptions;
+    const snapshot = typeof subscribe === "function" ? subscribe() : null;
+    if (!Array.isArray(snapshot?.rules) || !Array.isArray(snapshot.customTargets)) {
+      feedback(agentFeedback, "无法读取当前浏览器的订阅。请刷新页面。", true);
+      return;
+    }
+    const { rules, customTargets } = snapshot;
+    const intervalMinutes = Number(interval.value);
+    if (action === "scan") {
+      mutate("/api/agent/scan", { rules, customTargets }, agentFeedback, "正在检查已接通的资讯来源…", "本次检查已完成。");
+    } else if (action === "sync") {
+      mutate("/api/agent/sync", { rules, customTargets, intervalMinutes }, agentFeedback, "正在同步订阅…", "订阅和间隔已同步。", () => { intervalDirty = false; });
+    } else {
+      const success = enabled ? "已保存当前订阅并开启持续采集。" : "已停止持续采集。";
+      mutate("/api/agent/settings", { enabled, rules, customTargets, intervalMinutes }, agentFeedback, "正在保存采集状态…", success, () => { intervalDirty = false; });
+    }
+  }
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const { id, label, provider, model, key } = Object.fromEntries(new FormData(form));
+    field("key").value = "";
+    const payload = { ...(id ? { id } : {}), label: label.trim(), provider, model: model.trim(), key: key.trim() };
+    mutate("/api/models", payload, modelFeedback, "正在保存模型…", "模型配置已保存。", () => editModel(), payload.key);
+  });
+  cancelEdit.addEventListener("click", () => {
+    editModel();
+    feedback(modelFeedback, "");
+    field("label").focus();
+  });
+  field("provider").addEventListener("change", () => {
+    field("model").placeholder = runtime?.modelProviders?.[field("provider").value]?.defaultModel || "填写模型 ID";
+  });
+  agentToggle.addEventListener("click", () => withSubscriptions("settings", !runtime?.agent.enabled));
+  scanNow.addEventListener("click", () => withSubscriptions("scan"));
+  agentSync?.addEventListener("click", () => withSubscriptions("sync"));
+  interval.addEventListener("change", () => { intervalDirty = true; });
+  inboxFilter.addEventListener("input", renderInbox);
+
+  editModel();
+  render();
+  feedback(modelFeedback, "正在连接本机服务…");
+  refresh();
+  window.setInterval(() => {
+    if (!document.hidden) refresh();
+  }, 15000);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) refresh();
+  });
+})();

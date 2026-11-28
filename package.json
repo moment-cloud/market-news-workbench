@@ -1,0 +1,13 @@
+{
+  "name": "market-news-workbench",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A local financial news workbench with scheduled collection and optional model enrichment.",
+  "engines": {
+    "node": ">=22.15.0"
+  },
+  "scripts": {
+    "start": "node server/index.cjs",
+    "test": "node --test"
+  }
+}
