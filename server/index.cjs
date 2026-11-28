@@ -43,9 +43,13 @@ async function input(req) {
 function sendFile(res, route, method) {
   let name;
   try { name = decodeURIComponent(route); } catch { throw new AppError(400, "无效地址。"); }
+  if (["/sources", "/sources/", "/sources/index.html"].includes(name)) {
+    res.writeHead(302, { Location: "/#sources" });
+    res.end();
+    return;
+  }
   if (name === "/") name = "/index.html";
-  if (name.endsWith("/") && /^(?:\/markets\/|\/sources\/)/.test(name)) name += "index.html";
-  if (name !== "/index.html" && !/^\/(?:assets|markets|sources)\/[A-Za-z0-9_./-]+$/.test(name)) {
+  if (name !== "/index.html" && !/^\/assets\/[A-Za-z0-9_./-]+$/.test(name)) {
     throw new AppError(404, "页面不存在。");
   }
   if (name.split("/").some((part) => part.startsWith("."))) throw new AppError(404, "页面不存在。");

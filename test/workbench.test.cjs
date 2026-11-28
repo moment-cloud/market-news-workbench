@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
+const vm = require("node:vm");
 const { test } = require("node:test");
 const { setTimeout: wait } = require("node:timers/promises");
 const { createServer } = require("../server/index.cjs");
@@ -80,6 +81,9 @@ test("the HTTP workflow saves originals, enriches via the activated model, and d
       return { status: response.status, body: await response.json() };
     };
     assert.equal((await post("/api/agent/scan", scope, "https://example.com")).status, 403);
+    assert.equal((await fetch(base + "/markets/commodities/silver/index.html")).status, 404);
+    const retiredDirectory = await fetch(base + "/sources/index.html", { redirect: "manual" });
+    assert.equal(retiredDirectory.headers.get("location"), "/#sources");
     assert.equal((await post("/api/agent/scan", {
       rules: [{ ...scope.rules[0], targets: ["stock:SH:600162"] }],
     })).status, 400);
@@ -294,4 +298,47 @@ test("CNINFO uses the exact issuer and keeps its disclosure date and official PD
   assert.equal(records[0].displayTime, "2026-11-28 · 巨潮资讯披露");
   assert.equal(records[0].topic, "risk");
   assert.equal(records[0].url, "https://static.cninfo.com.cn/finalpage/2026-11-28/1225692483.PDF");
+});
+
+test("new browser storage has no preloaded subscriptions and existing subscriptions are kept", () => {
+  let value = null;
+  const window = {
+    localStorage: { getItem: () => value, setItem: (_name, next) => { value = next; } },
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, "../assets/monitor-core.js"), "utf8"), { window });
+  const store = window.monitorCore.createStore();
+  assert.equal(store.load().rules.length, 0);
+  value = JSON.stringify({ rules: [{ id: "saved", name: "用户已有订阅", targets: ["stock:SZ:000001"], sources: ["cninfo"] }] });
+  assert.equal(store.load().rules[0].name, "用户已有订阅");
+  assert.equal(store.load().rules[0].targets[0], "stock:SZ:000001");
+});
+
+test("model evidence exposes the provider's returned model separately from the requested one", async (t) => {
+  const stateDir = scratch(t);
+  const runtime = createRuntime({
+    stateDir,
+    env: {},
+    encrypt: () => "test-ciphertext",
+    decrypt: () => fixtureKey,
+    callModel: (request) => requestModel(request, async (endpoint, init) => {
+      assert.equal(endpoint, "https://open.bigmodel.cn/api/paas/v4/chat/completions");
+      assert.equal(JSON.parse(init.body).model, "glm-5.3-flash");
+      return Response.json({
+        model: "returned-version", request_id: "request-for-test",
+        choices: [{ message: { content: "连接成功" } }],
+      });
+    }),
+  });
+  try {
+    runtime.saveModel({ provider: "智谱", model: "glm-5.3-flash", key: fixtureKey });
+    await runtime.testModel({ id: runtime.status().models[0].id });
+    const result = runtime.status();
+    const evidence = result.modelReceipts.test;
+    assert.equal(evidence.provider, "智谱");
+    assert.equal(evidence.requestedModel, "glm-5.3-flash");
+    assert.equal(evidence.returnedModel, "returned-version");
+    assert.equal(evidence.requestId, "request-for-test");
+    assert.equal(evidence.requestIdSource, "body.request_id");
+    assert.doesNotMatch(JSON.stringify(result), /test-only-model-credential|test-ciphertext/);
+  } finally { runtime.close(); }
 });

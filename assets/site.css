@@ -41,7 +41,6 @@ button, input, select { font: inherit; }
   radial-gradient(ellipse at 83% 85%, #493867 0, transparent 56%),
   linear-gradient(106deg, #18112e 33%, #372545 85%);
 }
-.hero-image::before { content: ""; position: absolute; inset: 0 0 0 25%; background: url("./cover.jpg") center 56% / cover no-repeat; }
 .hero-image::after { content: ""; position: absolute; inset: 0; background:
   linear-gradient(90deg, #19132f 0%, #19132f 33%, #19132fd9 48%, #1b153555 73%, #19132f13),
   linear-gradient(0deg, #19132f35, transparent 58%);
@@ -164,7 +163,6 @@ button, input, select { font: inherit; }
   .topbar { flex-wrap: wrap; min-height: 0; padding-block: .65rem; gap: .5rem 1rem; }
   .topbar nav { gap: 1rem; }
   .hero-content { min-height: 20rem; padding-block: 2.3rem; }
-  .hero-image::before { left: 0; background-position: 62% 55%; }
   .hero-image::after { background: linear-gradient(90deg, #19132fe8 0%, #19132fc4 62%, #19132f75 100%); }
   .section { margin-top: 2rem; }
   .section-top { flex-direction: column; align-items: flex-start; }

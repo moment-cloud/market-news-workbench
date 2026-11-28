@@ -20,6 +20,8 @@
 
   const modelList = get("runtime-model-list");
   const modelFeedback = get("runtime-model-feedback");
+  const evidence = get("runtime-model-evidence");
+  const evidenceRecords = get("runtime-model-evidence-records");
   const cancelEdit = get("runtime-model-cancel");
   const agentToggle = get("runtime-agent-toggle");
   const scanNow = get("runtime-scan-now");
@@ -40,6 +42,9 @@
     timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "short",
   });
   const localDate = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "medium" });
+  const receiptTime = new Intl.DateTimeFormat("zh-CN", {
+    timeZone: "Asia/Shanghai", dateStyle: "medium", timeStyle: "medium",
+  });
   const analysisStates = {
     pending: "待进行模型分析",
     skipped: "未使用模型分析",
@@ -195,8 +200,42 @@
     return entry;
   }
 
+  function renderModelEvidence() {
+    if (!evidence || !evidenceRecords || !runtime) return;
+    evidence.hidden = false;
+    const purposes = [["search", "最近检索请求"], ["summary", "最近摘要请求"], ["test", "最近连接测试"]];
+    const cards = [];
+    for (const [kind, label] of purposes) {
+      const receipt = runtime.modelReceipts?.[kind];
+      if (!receipt) continue;
+      const card = node("article", "model-receipt");
+      const title = node("div", "rule-row-title");
+      const matched = Boolean(receipt.returnedModel && receipt.returnedModel === receipt.requestedModel);
+      const matchLabel = matched ? "模型 ID 一致" :
+        receipt.returnedModel ? "服务商返回不同 ID" : "服务商未返回模型 ID";
+      title.append(node("strong", "", label), node("span", matched ? "state-chip enabled" : "state-chip", matchLabel));
+      const fields = node("dl", "runtime-facts");
+      fields.append(
+        statusEntry("服务商", receipt.provider),
+        statusEntry("官方 API", receipt.endpoint),
+        statusEntry("请求模型 ID", receipt.requestedModel),
+        statusEntry("响应模型 ID", receipt.returnedModel || "未返回"),
+        statusEntry(receipt.requestIdSource === "body.id" ? "响应编号" : "请求编号", receipt.requestId || "未返回")
+      );
+      const timestamp = new Date(receipt.receivedAt);
+      if (Number.isFinite(timestamp.valueOf())) fields.append(statusEntry("响应时间", receiptTime.format(timestamp) + " 北京时间"));
+      card.append(title, fields);
+      cards.push(card);
+    }
+    evidenceRecords.replaceChildren(...cards);
+    if (!cards.length) evidenceRecords.append(node("p", "empty-copy", "完成一次模型调用后，这里会显示服务商返回的凭证。"));
+  }
+
   function searchStatus(search) {
-    if (search?.status === "model") return "已调用检索工具 · " + search.model + " · 成功查询 " + search.successfulJobs + " 项";
+    if (search?.status === "model") {
+      const model = search.returnedModel ? "响应 " + search.returnedModel : "请求 " + search.model;
+      return "已调用检索工具 · " + model + " · 成功查询 " + search.successfulJobs + " 项";
+    }
     if (search?.status === "fallback") return "模型检索失败，已尝试直接查询来源";
     if (search?.status === "source-only") return "直接查询来源";
     return "";
@@ -281,13 +320,15 @@
         const hits = item.hits.filter((value) => typeof value === "string");
         if (hits.length) article.append(node("p", "", "命中订阅 · " + hits.join("、")));
       }
-      if (typeof item.searchModel === "string" && item.searchModel.trim()) {
-        article.append(node("p", "field-help", "模型调用检索 · " + item.searchModel));
+      if (item.searchModel) {
+        const model = item.searchReturnedModel ? "响应 " + item.searchReturnedModel : "请求 " + item.searchModel;
+        article.append(node("p", "field-help", "模型调用检索 · " + model));
       }
       const analysis = typeof item.analysis === "string" ? item.analysis.trim() : "";
       if (analysis) {
         const summary = node("div", "runtime-analysis");
-        summary.append(node("strong", "", "模型摘要" + (item.modelUsed ? " · " + item.modelUsed : "")), node("p", "", analysis));
+        const model = item.analysisReturnedModel ? "响应 " + item.analysisReturnedModel : item.modelUsed ? "请求 " + item.modelUsed : "";
+        summary.append(node("strong", "", "模型摘要" + (model ? " · " + model : "")), node("p", "", analysis));
         if (item.analysisVerify) summary.append(node("p", "", "原文核对点 · " + item.analysisVerify));
         article.append(summary);
       }
@@ -348,6 +389,7 @@
 
   function render() {
     renderModels();
+    renderModelEvidence();
     renderAgent();
     renderInbox();
     if (runtime) {

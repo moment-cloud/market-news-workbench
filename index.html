@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#17112e">
-  <title>市场资讯监控 · 资讯源研究</title>
+  <title>市场资讯工作台</title>
   <link rel="stylesheet" href="assets/site.css">
   <link rel="stylesheet" href="assets/monitor.css">
   <script defer src="assets/monitor-data.js"></script>
@@ -22,8 +22,7 @@
   <a class="skip" href="#main">跳到主要内容</a>
   <header class="monitor-top">
     <div class="monitor-shell monitor-top-inner">
-      <a class="wordmark" href="index.html"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>资讯源研究</a>
-      <a class="top-directory" href="sources/index.html">来源目录 <span aria-hidden="true">↗</span></a>
+      <a class="wordmark" href="index.html#overview"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>市场资讯工作台</a>
     </div>
   </header>
   <div class="monitor-shell workspace">
@@ -31,21 +30,20 @@
       <nav class="workspace-nav" aria-label="工作台导航">
         <a href="#overview" aria-current="page">监控台</a>
         <a href="#subscriptions">我的订阅</a>
-        <a href="#alerts">资讯记录 <span id="nav-count" class="nav-count" hidden></span></a>
+        <a href="#alerts">资讯记录</a>
         <a href="#sources">来源状态</a>
         <a href="#settings">模型与通知</a>
       </nav>
-      <div class="workspace-mode"><span class="mode-dot" aria-hidden="true"></span><span id="workspace-mode">本地回放模式</span></div>
+      <div class="workspace-mode"><span class="mode-dot" aria-hidden="true"></span><span id="workspace-mode">文件版</span></div>
     </aside>
     <main id="main" class="workspace-main">
-      <noscript><p class="monitor-note">启用 JavaScript 后可使用订阅和回放。<a href="sources/index.html">查看来源目录</a></p></noscript>
+      <noscript><p class="monitor-note">请启用 JavaScript，以管理订阅和查看采集结果。</p></noscript>
       <section class="workspace-view" id="overview" aria-labelledby="overview-heading">
         <header class="workspace-heading">
           <div>
             <h1 id="overview-heading" tabindex="-1">市场资讯监控</h1>
             <p>订阅标的和板块，从指定来源发现重要事件。</p>
           </div>
-          <button class="m-button primary" id="new-rule" type="button">＋ 新建订阅</button>
         </header>
         <div class="overview-grid">
           <article class="featured-event" aria-labelledby="featured-title">
@@ -68,17 +66,9 @@
         </div>
         <section class="runtime-strip" aria-label="运行状态">
           <div><span>持续采集</span><strong id="overview-agent"><i class="mode-dot" aria-hidden="true"></i> 请启动本机服务</strong></div>
-          <div><span>模型调用</span><strong id="overview-model">待配置</strong></div>
+          <div><span>已启用模型</span><strong id="overview-model">待配置</strong></div>
           <div><span>采集记录</span><strong id="overview-inbox-count">—</strong></div>
           <a href="#sources">查看来源状态 <span aria-hidden="true">→</span></a>
-        </section>
-        <section class="archive" aria-labelledby="market-archive">
-          <div class="panel-heading"><h2 id="market-archive">标的资料</h2></div>
-          <div class="archive-grid">
-            <a href="markets/us-equities/nvda/index.html"><span>NASDAQ · NVDA</span><strong>英伟达 <span aria-hidden="true">↗</span></strong></a>
-            <a href="markets/a-shares/catl/index.html"><span>深交所 · 300750.SZ</span><strong>宁德时代 <span aria-hidden="true">↗</span></strong></a>
-            <a href="markets/commodities/silver/index.html"><span>沪银 · XAG/USD · COMEX</span><strong>白银与有色金属 <span aria-hidden="true">↗</span></strong></a>
-          </div>
         </section>
       </section>
 
@@ -95,7 +85,7 @@
           <form class="monitor-panel monitor-form" id="rule-form">
             <div class="panel-heading"><h2 id="editor-heading">新建订阅</h2></div>
             <label for="rule-name">订阅名称</label>
-            <input id="rule-name" name="name" type="text" maxlength="60" required placeholder="例如 英伟达重大消息">
+            <input id="rule-name" name="name" type="text" maxlength="60" required placeholder="输入订阅名称">
             <p class="field-help">订阅名称用于标记规则。采集范围由下方选中的标的决定。</p>
             <fieldset>
               <legend>关注标的和板块</legend>
@@ -107,7 +97,7 @@
                 </div>
                 <div class="target-search">
                   <div><label for="target-search">股票代码或名称</label>
-                    <input id="target-search" type="search" maxlength="80" placeholder="600519、贵州茅台、NVDA" autocomplete="off" aria-controls="target-results">
+                    <input id="target-search" type="search" maxlength="80" placeholder="按代码或名称搜索" autocomplete="off" aria-controls="target-results">
                   </div>
                   <div id="target-market-control"><label for="target-market">筛选交易所</label>
                     <select id="target-market"><option value="">所有交易所</option></select>
@@ -141,7 +131,7 @@
             </fieldset>
             <fieldset>
               <legend>信息来源</legend>
-              <p class="field-help">历史回放使用本地样本。联网采集只使用已接通的来源。<a href="#sources">查看来源状态与授权</a></p>
+              <p class="field-help">联网采集使用已接通的来源。<a href="#sources">查看来源状态与授权</a></p>
               <div id="source-options" class="option-grid"></div>
             </fieldset>
             <fieldset>
@@ -172,8 +162,8 @@
         <header class="workspace-heading">
           <div><h1 id="alerts-heading" tabindex="-1">资讯记录</h1><p>搜索采集结果，查看原文、发布时间和订阅命中原因。</p></div>
         </header>
-        <section class="monitor-panel replay-panel" aria-label="资讯与回放筛选">
-          <label for="replay-rule">按订阅筛选资讯与回放</label>
+        <section class="monitor-panel scope-panel" aria-label="资讯筛选">
+          <label for="replay-rule">按订阅筛选资讯</label>
           <select id="replay-rule"><option value="">全部订阅</option></select>
           <div id="replay-scope" class="replay-scope" hidden></div>
           <button id="runtime-scope-scan" class="m-button primary" type="button" hidden>立即检索该订阅</button>
@@ -193,24 +183,14 @@
           </div>
           <div id="runtime-inbox" class="alert-list"></div>
         </section>
-        <form id="replay-form" class="monitor-panel replay-panel">
-          <label id="replay-browse-control" class="monitor-option" hidden><input id="replay-browse" type="checkbox"> 显示该订阅标的的全部本地样本</label>
-          <label for="replay-select">内置回放样本</label>
-          <div class="replay-controls">
-            <select id="replay-select" name="event" required></select>
-            <button id="run-replay" type="submit" class="m-button primary">回放所选消息 <span aria-hidden="true">→</span></button>
-          </div>
-          <p id="replay-coverage" class="field-help" role="status"></p>
-          <div id="replay-original" class="replay-original" hidden></div>
-          <p id="replay-feedback" class="form-feedback" role="status"></p>
-        </form>
-        <div id="alert-list" class="alert-list" aria-label="回放通知"></div>
+        <aside id="runtime-alerts-help" class="monitor-note">
+          <p>请启动本机服务查看资讯记录。<a href="http://127.0.0.1:8742/#alerts">打开本机运行版</a></p>
+        </aside>
       </section>
 
       <section class="workspace-view" id="sources" aria-labelledby="sources-heading" hidden>
         <header class="workspace-heading">
-          <div><h1 id="sources-heading" tabindex="-1">来源状态</h1><p>查看历史样本、接入限制和采集状态。</p></div>
-          <a class="m-button secondary" href="sources/index.html">打开完整来源目录 <span aria-hidden="true">↗</span></a>
+          <div><h1 id="sources-heading" tabindex="-1">来源状态</h1><p>查看各来源的接入条件和最近检索结果。</p></div>
         </header>
         <aside class="monitor-note">
           <strong>公开资讯采集</strong>
@@ -235,7 +215,7 @@
           </form>
           <div class="monitor-form source-access-form">
             <label for="choice-test-code">验证个股资讯的证券代码</label>
-            <input id="choice-test-code" type="text" maxlength="12" value="600162.SH" autocomplete="off">
+            <input id="choice-test-code" type="text" maxlength="12" placeholder="证券代码和交易所后缀" autocomplete="off">
             <button id="choice-check-news" class="m-button primary" type="button">测试 Choice 资讯权限</button>
           </div>
           <p class="field-help">首次接入请用支持 API Key 的官方 SDK。密钥由 Windows 加密保存。Choice 资讯只在本机显示。</p>
@@ -250,7 +230,7 @@
         </header>
         <aside id="runtime-file-help" class="monitor-note">
           <strong>模型调用在本机运行版配置</strong>
-          <p>此文件页用于历史回放。可先导出已有订阅，再在本机运行版导入。服务尚未开启时，双击项目文件夹内的「启动本机监控台.cmd」。</p>
+          <p>导出文件版订阅后，可在本机运行版导入。服务尚未开启时，双击项目文件夹内的「启动本机监控台.cmd」。</p>
           <div class="runtime-actions">
             <button class="m-button secondary" id="export-monitor-rules" type="button">导出已有订阅</button>
             <a class="m-button primary" href="http://127.0.0.1:8742/#settings">打开本机运行版</a>
@@ -306,6 +286,11 @@
             </div>
           </section>
         </section>
+        <section id="runtime-model-evidence" class="monitor-panel model-evidence" aria-labelledby="model-evidence-title" hidden>
+          <div class="panel-heading"><h2 id="model-evidence-title">模型调用凭证</h2></div>
+          <p class="field-help">展示服务商实际响应中的模型 ID 与请求编号。</p>
+          <div id="runtime-model-evidence-records"></div>
+        </section>
         <form class="settings-grid" id="settings-form">
           <section id="legacy-model-panel" class="monitor-panel monitor-form" aria-labelledby="model-heading">
             <div class="panel-heading"><h2 id="model-heading">本地配置草稿</h2><span class="state-chip">仅保存草稿</span></div>
@@ -336,9 +321,9 @@
             <div class="panel-heading"><h2 id="delivery-heading">通知渠道</h2><span class="state-chip">邮件仅预览</span></div>
             <label for="email-recipient">预览收件地址（选填）</label>
             <input type="email" id="email-recipient" name="recipient" maxlength="254" placeholder="demo@example.com">
-            <p class="field-help">地址仅保存在当前浏览器，供本机回放预览。</p>
+            <p class="field-help">地址仅保存在当前浏览器，邮件发送服务尚未接通。</p>
             <dl class="channel-state">
-              <div><dt>站内通知</dt><dd>可用 · 历史回放</dd></div>
+              <div><dt>站内通知</dt><dd>可查看采集记录</dd></div>
               <div><dt>邮件</dt><dd>待接入发信服务</dd></div>
               <div><dt>App 推送</dt><dd>规划中</dd></div>
             </dl>

@@ -77,11 +77,10 @@
     }
   }
 
-  function cleanState(state, defaultRules) {
+  function cleanState(state) {
     const settings = state?.settings;
-    const rules = Array.isArray(state?.rules) ? state.rules : defaultRules;
     return {
-      rules: records(rules, "id").map(cleanRule),
+      rules: records(state?.rules, "id").map(cleanRule),
       alerts: records(state?.alerts, "eventId").map(cleanAlert),
       customTargets: cleanCustomTargets(state?.customTargets),
       settings: {
@@ -108,25 +107,24 @@
     return [...targets.values()];
   }
 
-  function createStore(data) {
-    const defaultRules = data.defaultRule ? [{ ...data.defaultRule, id: "nvda-starter" }] : [];
-    let snapshot = cleanState(null, defaultRules);
+  function createStore() {
+    let snapshot = cleanState(null);
     let memoryOnly = false;
 
     function load() {
       if (!memoryOnly) {
         try {
           const stored = window.localStorage.getItem(storageKey);
-          snapshot = cleanState(stored === null ? null : JSON.parse(stored), defaultRules);
+          snapshot = cleanState(stored === null ? null : JSON.parse(stored));
         } catch {
           // Keep the latest snapshot when storage is unavailable or unreadable.
         }
       }
-      return cleanState(snapshot, defaultRules);
+      return cleanState(snapshot);
     }
 
     function save(state) {
-      snapshot = cleanState(state, defaultRules);
+      snapshot = cleanState(state);
       try {
         window.localStorage.setItem(storageKey, JSON.stringify(snapshot));
         memoryOnly = false;
@@ -201,63 +199,5 @@
       matchReasons(data, rule, event, lookup, eventInstruments(event, lookup), strings(event.sectors)).length > 0);
   }
 
-  function replay(data, rules, alerts, eventId, replayedAt = new Date().toISOString()) {
-    const event = data.events.find((entry) => entry.id === eventId);
-    const emptyResult = { alerts, matchedCount: 0, createdCount: 0, duplicateCount: 0 };
-    if (!event || !data.sources.some((source) => source.id === event.sourceId && source.selectable)) {
-      return emptyResult;
-    }
-
-    const targetById = targetLookup(data);
-    const instruments = eventInstruments(event, targetById);
-    const sectors = strings(event.sectors);
-    const matches = [];
-    const plannedChannels = new Map();
-
-    for (const rule of rules) {
-      if (!rule.active) continue;
-      const reasons = matchReasons(data, rule, event, targetById, instruments, sectors);
-      if (reasons.length === 0) continue;
-      matches.push({ ruleId: rule.id, ruleName: rule.name, reason: reasons.join("；") });
-
-      const cadence = cadenceValue(rule.cadence);
-      for (const channel of channelList(rule.channels)) {
-        if (!plannedChannels.has(channel) || cadence === "instant") {
-          plannedChannels.set(channel, cadence);
-        }
-      }
-    }
-
-    const alertIndex = alerts.findIndex((alert) => alert.eventId === eventId);
-    const previous = alerts[alertIndex];
-    const previousDeliveries = previous?.deliveries ?? [];
-    const existingChannels = new Set(previousDeliveries.map((delivery) => delivery.channel));
-    const newDeliveries = channels
-      .filter((channel) => plannedChannels.has(channel) && !existingChannels.has(channel))
-      .map((channel) => ({ channel, cadence: plannedChannels.get(channel) }));
-    const result = {
-      alerts,
-      matchedCount: matches.length,
-      createdCount: newDeliveries.length,
-      duplicateCount: plannedChannels.size - newDeliveries.length,
-    };
-
-    const previousMatches = previous?.matches ?? [];
-    const existingRuleIds = new Set(previousMatches.map((match) => match.ruleId));
-    const newMatches = matches.filter((match) => !existingRuleIds.has(match.ruleId));
-    if (newDeliveries.length === 0 && (!previous || newMatches.length === 0)) return result;
-
-    const alert = {
-      eventId,
-      replayedAt: previous?.replayedAt ?? replayedAt,
-      matches: [...previousMatches, ...newMatches],
-      deliveries: [...previousDeliveries, ...newDeliveries],
-    };
-    result.alerts = previous
-      ? alerts.map((entry, index) => index === alertIndex ? alert : entry)
-      : [...alerts, alert];
-    return result;
-  }
-
-  window.monitorCore = { createStore, matchingEvents, replay };
+  window.monitorCore = { createStore, matchingEvents };
 })();

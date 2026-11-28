@@ -2,9 +2,9 @@
   "use strict";
 
   const searchCopy = {
-    stock: ["股票代码或名称", "600519、贵州茅台、NVDA"],
-    other: ["期货或现货名称、代码", "沪银、XAG/USD"],
-    sector: ["板块名称", "AI 芯片、有色金属"],
+    stock: ["股票代码或名称", "输入证券代码或公司名称"],
+    other: ["期货或现货名称、代码", "输入名称或代码"],
+    sector: ["板块名称", "输入板块名称"],
   };
 
   function createMonitorTargetPicker(data, initialCustomTargets) {
@@ -70,11 +70,18 @@
 
     function renderResults() {
       const term = search.value.trim();
-      const { items, total } = registry.search(term, kind, kind === "stock" ? marketFilter.value : "", term ? 10 : 6);
+      const { items, total } = registry.search(term, kind, kind === "stock" ? marketFilter.value : "", term ? 10 : 0);
       displayed = items;
       const output = get("target-results");
       const status = get("target-search-status");
       output.replaceChildren();
+
+      if (!term) {
+        status.textContent = kind === "stock"
+          ? "输入名称或代码查找。当前市场范围内有 " + total.toLocaleString("zh-CN") + " 只股票。"
+          : "输入名称" + (kind === "other" ? "或代码" : "") + "查找。";
+        return;
+      }
 
       if (!total) {
         status.textContent = kind === "stock"
@@ -83,13 +90,9 @@
         return;
       }
 
-      if (!term && kind === "stock") {
-        status.textContent = "本地名录中有 " + total.toLocaleString("zh-CN") + " 只符合市场筛选的股票。输入名称或代码查找。";
-      } else {
-        status.textContent = total > items.length
-          ? "找到 " + total + " 项，显示前 " + items.length + " 项。可输入更多字符缩小范围。"
-          : "找到 " + total + " 项。";
-      }
+      status.textContent = total > items.length
+        ? "找到 " + total + " 项，显示前 " + items.length + " 项。可输入更多字符缩小范围。"
+        : "找到 " + total + " 项。";
 
       for (const target of items) {
         const result = document.createElement("button");

@@ -26,9 +26,6 @@ for (const asset of ["monitor-data", "monitor-security-rows", "monitor-sh-rows",
 }
 const { monitorData: data, monitorSecurities: securities, monitorCore: core } = context.window;
 const publicSources = new Map([["sse", "上交所公告"], ["cninfo", "巨潮资讯公告"], ["nvidia", "NVIDIA 新闻室"]]);
-const historicalSse = new Map(data.events.filter((event) => event.sourceId === "sse").map((event) => [
-  new URL(event.url).pathname.split("/").at(-1), event.summary,
-]));
 
 class AppError extends Error {
   constructor(status, message) {
@@ -44,6 +41,12 @@ function text(value, max) {
 function byLatestPublication(a, b) {
   return Date.parse(b.event.timestamp) - Date.parse(a.event.timestamp) ||
     Date.parse(b.addedAt) - Date.parse(a.addedAt);
+}
+
+function rememberReceipt(next, purpose, receipt) {
+  if (receipt && (!next.modelReceipts[purpose] || next.modelReceipts[purpose].receivedAt <= receipt.receivedAt)) {
+    next.modelReceipts[purpose] = receipt;
+  }
 }
 
 function selectedValues(values, allowed) {
@@ -126,7 +129,7 @@ function createRuntime({
     lastSearch: null,
   };
   const blankChoice = { cipher: "", sdkReady: null, allowLocalUse: false, state: "", verifiedAt: "", count: 0, lastCode: "" };
-  let state = { models: [], activeModelId: "", inbox: [], agent: blankAgent, choice: blankChoice };
+  let state = { models: [], activeModelId: "", modelReceipts: {}, inbox: [], agent: blankAgent, choice: blankChoice };
   if (fs.existsSync(statePath)) {
     const read = JSON.parse(fs.readFileSync(statePath, "utf8"));
     state = { ...state, ...read, agent: { ...blankAgent, ...read.agent }, choice: { ...blankChoice, ...read.choice } };
@@ -173,6 +176,7 @@ function createRuntime({
         id, provider, model, label, hasKey: Boolean(cipher || environment), testedAt, lastError, environment: Boolean(environment),
       })),
       activeModelId: modelReady()?.id ?? "",
+      modelReceipts: { ...state.modelReceipts },
       agent: {
         enabled, intervalMinutes, lastScan, lastError, lastResult, scannedSymbols, latestPublication, nextScan,
         configuredRules: rules.length, running, sourceHealth, lastSearch,
@@ -227,7 +231,7 @@ function createRuntime({
 
   async function probeChoice(body) {
     const code = text(body.code, 12).toUpperCase();
-    if (!choiceCodePattern.test(code)) throw new AppError(400, "请填写沪深 A 股代码，例如 600162.SH。");
+    if (!choiceCodePattern.test(code)) throw new AppError(400, "请填写沪深 A 股证券代码及交易所后缀。");
     if (!state.choice.cipher) throw new AppError(400, "请先保存 Choice 量化接口 API Key。");
     if (!state.choice.allowLocalUse) throw new AppError(400, "请先确认该账号的资讯可用于本机应用。");
     return withChoiceSession(async () => {
@@ -321,10 +325,12 @@ function createRuntime({
   async function testModel(body) {
     const configured = findModel(body.id);
     let errorMessage = "";
+    let receipt;
     try {
       await callModel({
         provider: configured.provider, model: configured.model, key: modelKey(configured),
         prompt: "这是 API 连接测试。请只回复「连接成功」。",
+        onReceipt: (response) => { receipt = response; },
       });
     } catch (error) {
       errorMessage = text(error.message, 240) || "模型调用失败。";
@@ -336,7 +342,10 @@ function createRuntime({
     if (configured.environment) {
       configured.lastError = errorMessage;
       configured.testedAt = errorMessage ? "" : new Date().toISOString();
-    } else changeState((next) => {
+    }
+    changeState((next) => {
+      rememberReceipt(next, "test", receipt);
+      if (configured.environment) return;
       const tested = next.models.find((entry) => entry.id === configured.id);
       tested.lastError = errorMessage;
       tested.testedAt = errorMessage ? "" : new Date().toISOString();
@@ -358,7 +367,7 @@ function createRuntime({
 
   function validateScope(scope) {
     if (!scope.rules.length || !scope.jobs.length) {
-      throw new AppError(400, "请启用有对应联网来源的订阅。深市个股选巨潮资讯，沪市个股选上海证券交易所，英伟达选 NVIDIA 新闻室。");
+      throw new AppError(400, "请启用订阅并选择适用于该证券的联网来源。可在「来源状态」查看覆盖范围。");
     }
     if (scope.jobs.length > 10) throw new AppError(400, "本机试运行每轮最多检查 10 个来源与标的组合，请缩小订阅范围。");
   }
@@ -408,9 +417,11 @@ function createRuntime({
       let analysis = "";
       let analysisVerify = "";
       let analysisError = "";
+      let receipt;
       try {
         const result = parseEnrichment(await callModel({
           provider: configured.provider, model: configured.model, key: modelKey(configured),
+          onReceipt: (response) => { receipt = response; },
           ...enrichmentPrompt(item.event, publicSources.get(item.event.sourceId)),
         }));
         analysis = result.summary;
@@ -419,10 +430,12 @@ function createRuntime({
         analysisError = text(error.message, 240) || "模型未完成该条分析。";
       }
       changeState((next) => {
+        rememberReceipt(next, "summary", receipt);
         const record = next.inbox.find((entry) => entry.id === item.id);
         if (record) Object.assign(record, {
           analysis, analysisVerify, analysisError, analysisStatus: analysis ? "processed" : "failed",
-          modelUsed: configured.model, analysisAttempts: (record.analysisAttempts ?? 0) + 1,
+          modelUsed: configured.model, analysisReturnedModel: receipt?.returnedModel || "",
+          analysisAttempts: (record.analysisAttempts ?? 0) + 1,
         });
       });
       if (analysisError) break;
@@ -435,19 +448,21 @@ function createRuntime({
     if (!configured || !scope.length) {
       return { jobs, status: "source-only", model: "", modelJobs: new Set(), error: "" };
     }
+    let receipt;
     try {
       const order = orderedJobs(await planSearch({
         provider: configured.provider, model: configured.model, key: modelKey(configured),
+        onReceipt: (response) => { receipt = response; },
         ...searchPlanRequest(scope, publicSources),
       }), scope);
       return {
         jobs: [...order, ...jobs.filter((job) => !publicSources.has(job.sourceId))],
-        status: "model", model: configured.model, modelJobs: new Set(order.map(({ key }) => key)), error: "",
+        status: "model", model: configured.model, modelJobs: new Set(order.map(({ key }) => key)), error: "", receipt,
       };
     } catch (error) {
       return {
         jobs, status: "fallback", model: configured.model, modelJobs: new Set(),
-        error: text(error.message, 180) || "模型未发出有效的检索工具调用。",
+        error: text(error.message, 180) || "模型未发出有效的检索工具调用。", receipt,
       };
     }
   }
@@ -511,15 +526,13 @@ function createRuntime({
           }
           if (!manual && baseline?.includes(event.id)) continue;
           firstHits += 1;
-          const filename = new URL(event.url).pathname.split("/").at(-1);
-          const summary = event.sourceId === "sse" ? historicalSse.get(filename) ?? event.summary : event.summary;
           const hits = matching.map((rule) => rule.name);
           const prior = candidates.get(event.id);
           if (prior) {
             prior.hits = [...new Set([...prior.hits, ...hits])];
             prior.securities = [...prior.securities, ...event.securities];
           } else {
-            candidates.set(event.id, { ...event, summary, hits, searchModel });
+            candidates.set(event.id, { ...event, hits, searchModel });
           }
         }
       }
@@ -528,6 +541,7 @@ function createRuntime({
       const latest = [...refreshed.values()].flatMap(({ rows }) => rows.map((event) => event.timestamp))
         .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
       changeState((next) => {
+        rememberReceipt(next, "search", plan.receipt);
         for (const [key, { rows: events }] of refreshed) {
           if (!currentJobs.has(key)) continue;
           if ((!manual && !interrupted) || !next.agent.cursors[key]) {
@@ -538,10 +552,17 @@ function createRuntime({
           }
         }
         const addedAt = new Date().toISOString();
-        for (const record of next.inbox) if (reconfirmed.has(record.id)) record.searchModel = plan.model;
+        const searchReturnedModel = plan.receipt?.returnedModel || "";
+        for (const record of next.inbox) {
+          if (reconfirmed.has(record.id)) {
+            record.searchModel = plan.model;
+            record.searchReturnedModel = searchReturnedModel;
+          }
+        }
         for (const { hits, searchModel, ...event } of [...rows].reverse()) {
           next.inbox.push({
-            id: event.id, event, hits, searchModel, addedAt, publishedAt: event.displayTime, analysis: "", analysisError: "",
+            id: event.id, event, hits, searchModel, searchReturnedModel: searchModel ? searchReturnedModel : "",
+            addedAt, publishedAt: event.displayTime, analysis: "", analysisError: "",
             analysisStatus: event.sourceId === "choice" ? "local-only" : modelReady() ? "pending" : "skipped",
           });
         }
@@ -555,6 +576,7 @@ function createRuntime({
         next.agent.lastScan = addedAt;
         next.agent.lastSearch = {
           status: plan.status, model: plan.model, at: addedAt, jobs: plan.modelJobs.size,
+          returnedModel: plan.receipt?.returnedModel || "",
           successfulJobs: [...refreshed.keys()].filter((key) => plan.modelJobs.has(key)).length, error: plan.error,
         };
         next.agent.scannedSymbols = [...new Set([...refreshed.values()].map(({ job }) => job.code))];

@@ -23,7 +23,6 @@
   if (![panel, form, statusLine, sdkCheck, newsCheck, testCode, feedbackLine, keyInput, allowLocalInput].every(Boolean)) return;
   panel.hidden = false;
   keyInput.value = "";
-  if (!testCode.value) testCode.value = "600162.SH";
 
   const states = {
     unchecked: ["等待检查", "尚未检查本机的 Choice SDK。"],
@@ -187,8 +186,8 @@
   newsCheck.addEventListener("click", () => {
     if (!status?.sdkReady || !status.hasKey || !status.allowLocalUse) return;
     const code = testCode.value.normalize("NFKC").trim().toUpperCase();
-    if (!/^[A-Z0-9][A-Z0-9.:-]{0,23}$/.test(code)) {
-      feedback("请输入需要测试的证券代码，例如 600162.SH。", true);
+    if (!/^\d{6}\.(SH|SZ)$/.test(code)) {
+      feedback("请输入六位证券代码，后缀使用 .SH 或 .SZ。", true);
       testCode.focus();
       return;
     }

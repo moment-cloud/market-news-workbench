@@ -4,35 +4,22 @@
   const data = window.monitorData;
   const core = window.monitorCore;
   const get = (id) => document.getElementById(id);
-  const legacyPages = new Map([
-    ["#nvda-positive", "markets/us-equities/nvda/index.html"],
-    ["#nvda-trial", "markets/us-equities/nvda/index.html"],
-    ["#nvda-risk-review", "markets/us-equities/nvda/index.html"],
-    ["#directory", "sources/index.html"],
-    ["#evidence", "markets/a-shares/catl/index.html"],
+  const legacyViews = new Map([
+    ["nvda-positive", "subscriptions"],
+    ["nvda-trial", "subscriptions"],
+    ["nvda-risk-review", "subscriptions"],
+    ["directory", "sources"],
+    ["evidence", "subscriptions"],
   ]);
-  if (legacyPages.has(location.hash)) {
-    location.replace(legacyPages.get(location.hash) + location.hash);
-    return;
-  }
   if (!data || !core || !window.monitorSecurities || !window.createMonitorTargetPicker) return;
 
-  const store = core.createStore(data);
-  const events = new Map(data.events.map((event) => [event.id, event]));
+  const store = core.createStore();
   const sources = new Map(data.sources.map((source) => [source.id, source]));
-  const selectableSourceIds = data.sources.filter((source) => source.selectable).map((source) => source.id);
-  const sourceSampleCounts = countBySource(data.events);
   const views = [...document.querySelectorAll(".workspace-view")];
   const nav = [...document.querySelectorAll(".workspace-nav a")];
   const ruleForm = get("rule-form");
-  const replayRule = get("replay-rule");
-  const replaySelect = get("replay-select");
-  const replayBrowse = get("replay-browse");
+  const alertRule = get("replay-rule");
   const settingsForm = get("settings-form");
-  const formatTime = new Intl.DateTimeFormat("zh-CN", {
-    timeZone: "Asia/Shanghai", month: "numeric", day: "numeric",
-    hour: "2-digit", minute: "2-digit", hourCycle: "h23",
-  });
 
   let state = store.load();
   let editingRule = null;
@@ -85,19 +72,13 @@
   }
 
   window.getMonitorAlertScope = (candidateEvents) => {
-    const rule = state.rules.find((entry) => entry.id === replayRule.value) ?? null;
+    const rule = state.rules.find((entry) => entry.id === alertRule.value) ?? null;
     if (!rule) return { rule, events: candidateEvents };
     const archiveSources = data.sources.filter((source) => rule.sources.includes(source.id))
       .map((source) => ({ ...source, selectable: true }));
     const matched = core.matchingEvents({ ...scopedData(), sources: archiveSources, events: candidateEvents }, rule);
     return { rule, events: matched };
   };
-
-  function countBySource(samples) {
-    const counts = new Map();
-    for (const { sourceId } of samples) counts.set(sourceId, (counts.get(sourceId) ?? 0) + 1);
-    return counts;
-  }
 
   function node(tag, className, text) {
     const result = document.createElement(tag);
@@ -134,7 +115,8 @@
   }
 
   function showView(focus = false) {
-    const id = location.hash.slice(1);
+    const requested = location.hash.slice(1);
+    const id = legacyViews.get(requested) ?? requested;
     if (id === "main") return;
     const current = views.find((view) => view.id === id) ?? views[0];
     for (const view of views) view.hidden = view !== current;
@@ -168,9 +150,7 @@
 
   function renderFormOptions() {
     get("source-options").append(...data.sources.map((source) => makeOption(
-      "sources", source.id, source.name, source.selectable
-        ? source.type + " · " + (sourceSampleCounts.get(source.id) ?? 0) + " 条本地样本"
-        : source.status, source.selectable
+      "sources", source.id, source.name, source.type + " · " + source.status, source.selectable
     )));
     get("topic-options").append(...data.topics.map((topic) => makeOption("topics", topic.id, topic.label)));
   }
@@ -232,9 +212,8 @@
           window.dispatchEvent(new Event("monitor-subscriptions-change"));
         }),
         button("查看匹配", () => {
-          replayRule.value = rule.id;
-          replayBrowse.checked = false;
-          renderReplayOptions();
+          alertRule.value = rule.id;
+          renderAlertScope();
           activateView("alerts");
         })
       );
@@ -252,13 +231,13 @@
     if (state.rules.length === 0) list.append(node("p", "empty-copy", "还没有订阅。"));
     if (active.length === 0) overview.append(node("p", "empty-copy", "当前没有启用的订阅。"));
     if (active.length > 3) overview.append(link("查看全部 " + active.length + " 条已启用订阅", "#subscriptions"));
-    const selectedRule = replayRule.value;
-    replayRule.replaceChildren(new Option("全部资讯与回放", ""));
+    const selectedRule = alertRule.value;
+    alertRule.replaceChildren(new Option("全部订阅", ""));
     for (const rule of state.rules) {
-      replayRule.add(new Option(rule.name + (rule.active ? "" : " · 已暂停"), rule.id));
+      alertRule.add(new Option(rule.name + (rule.active ? "" : " · 已暂停"), rule.id));
     }
-    replayRule.value = state.rules.some((rule) => rule.id === selectedRule) ? selectedRule : "";
-    renderReplayOptions();
+    alertRule.value = state.rules.some((rule) => rule.id === selectedRule) ? selectedRule : "";
+    renderAlertScope();
   }
 
   function saveRule(event) {
@@ -289,179 +268,29 @@
     state.rules = existing ? state.rules.map((entry) => entry.id === rule.id ? rule : entry) : [...state.rules, rule];
     openEditor(rule, false);
     renderRules();
-    feedback("rule-feedback", saveState("订阅已保存，可查看本机样本或同步给联网采集"));
+    feedback("rule-feedback", saveState("订阅已保存"));
     window.dispatchEvent(new Event("monitor-subscriptions-change"));
   }
 
-  function information(label, value) {
-    const item = node("div");
-    item.append(node("dt", "", label), node("dd", "", value));
-    return item;
-  }
-
-  function renderAlert(record, event) {
-    const source = sources.get(event.sourceId);
-    const article = node("article", "monitor-panel alert-card");
-    const header = node("div", "alert-top");
-    header.append(
-      node("span", event.importance === "high" ? "state-chip important" : "state-chip", event.importance === "high" ? "重要" : "普通"),
-      node("span", "", source.name + " · " + data.topicLabels[event.topic])
-    );
-    const links = node("p", "alert-links");
-    links.append(link("打开原文 ↗", event.url, true));
-    if (event.relatedPage) links.append(link("查看试采资料 ↗", event.relatedPage));
-    const time = new Date(record.replayedAt);
-    const track = node("dl", "alert-track");
-    track.append(
-      information(event.timeLabel ?? "来源发布时间", event.displayTime),
-      information("本机回放时间", Number.isFinite(time.valueOf()) ? formatTime.format(time) + " 北京时间" : "未记录"),
-      information("通知状态", record.deliveries.map(({ channel, cadence }) => {
-        const method = channel === "site" ? "站内" : "邮件";
-        return method + (cadence === "digest" ? "汇总预览" : "即时预览");
-      }).join(" · "))
-    );
-    const reasons = node("ul", "match-list");
-    for (const match of record.matches) {
-      const reason = node("li");
-      reason.append(node("strong", "", match.ruleName + " · "), document.createTextNode(match.reason));
-      reasons.append(reason);
-    }
-    article.append(header, node("h2", "", event.title), node("p", "", event.summary), links, track,
-      node("strong", "", "命中订阅"), reasons);
-    const email = record.deliveries.find((delivery) => delivery.channel === "email");
-    if (email) {
-      const details = node("details", "email-preview");
-      const original = node("p");
-      original.append(link("打开原文 ↗", event.url, true));
-      details.append(
-        node("summary", "", email.cadence === "digest" ? "展开每晚 20:00 邮件汇总预览" : "展开即时邮件预览"),
-        node("p", "", "收件人 · " + (state.settings.recipient || "预览收件地址待填")),
-        node("p", "", (email.cadence === "digest" ? "汇总条目 · " : "主题 · ") + event.title),
-        node("p", "", event.summary),
-        original
-      );
-      article.append(details);
-    }
-    return article;
-  }
-
-  function renderAlerts() {
-    const list = get("alert-list");
-    const records = [...state.alerts].reverse().filter((record) => events.has(record.eventId));
-    const count = get("nav-count");
-    count.textContent = String(records.length);
-    count.hidden = !records.length;
-    const scope = window.getMonitorAlertScope(records.map((record) => events.get(record.eventId)));
-    const matchedIds = new Set(scope.events.map((event) => event.id));
-    const visible = records.flatMap((record) => {
-      if (!scope.rule) return [record];
-      if (!matchedIds.has(record.eventId)) return [];
-      const matches = record.matches.filter((match) => match.ruleId === scope.rule.id)
-        .map((match) => ({ ...match, ruleName: scope.rule.name }));
-      return matches.length ? [{ ...record, matches }] : [];
-    });
-    list.replaceChildren(...visible.map((record) => renderAlert(record, events.get(record.eventId))));
-    if (!visible.length) {
-      const message = scope.rule ? "该订阅暂无回放通知。可回放上方匹配的历史样本。" : "暂无通知。回放一条历史样本，查看订阅命中结果。";
-      list.append(node("p", "monitor-panel empty-copy", message));
-    }
-  }
-
-  function renderReplayScope(rule, localCounts, matchedCounts) {
+  function renderAlertScope() {
     const scope = get("replay-scope");
+    const { rule } = window.getMonitorAlertScope([]);
     scope.hidden = !rule;
     scope.replaceChildren();
-    if (!rule) return;
-
-    const list = node("ul", "replay-targets");
-    for (const id of rule.targets) {
-      const target = targetPicker.get(id);
-      const item = node("li", "", target ? target.label + " · " + target.code : id);
-      const original = window.monitorSecurities.officialLookup(target);
-      if (original) item.append(" ", link(original.label + " ↗", original.url, true));
-      if (target?.market === "SH" && target.symbol === "600162") {
-        item.append(" ", link("巨潮公告 ↗", "https://www.cninfo.com.cn/new/disclosure/stock?orgId=gssh0600162&stockCode=600162", true));
+    if (rule) {
+      const list = node("ul", "replay-targets");
+      for (const id of rule.targets) {
+        const target = targetPicker.get(id);
+        const item = node("li", "", target ? target.label + " · " + target.code : id);
+        const original = window.monitorSecurities.officialLookup(target);
+        if (original) item.append(" ", link(original.label + " ↗", original.url, true));
+        list.append(item);
       }
-      list.append(item);
+      const names = rule.sources.map((id) => sources.get(id)?.name ?? id);
+      scope.append(node("strong", "", "订阅标的"), list);
+      if (names.length) scope.append(node("p", "", "已选来源 · " + names.join("、")));
     }
-    const details = node("details", "replay-breakdown");
-    const bySource = node("ul");
-    for (const id of rule.sources) {
-      const available = localCounts.get(id) ?? 0;
-      const matched = matchedCounts.get(id) ?? 0;
-      const description = available ? "命中 " + matched + " / " + available + " 条标的样本" : "本地暂无该标的样本";
-      bySource.append(node("li", "", (sources.get(id)?.name ?? id) + " · " + description));
-    }
-    details.append(node("summary", "", "查看 " + rule.sources.length + " 个已选来源的匹配情况"), bySource);
-    scope.append(node("strong", "", "标的与证券代码"), list, details);
-  }
-
-  function renderReplayOriginal() {
-    const item = events.get(replaySelect.value);
-    const reference = get("replay-original");
-    reference.hidden = !item;
-    reference.replaceChildren();
-    if (!item) return;
-    const source = sources.get(item.sourceId);
-    const metadata = node("div");
-    metadata.append(
-      node("span", "", source.name + " · " + item.displayTime),
-      link(item.topic === "community" ? "查看讨论原帖 ↗" : "打开来源记录 ↗", item.url, true)
-    );
-    reference.append(metadata, node("p", "", item.summary));
-  }
-
-  function renderReplayOptions() {
-    const rule = state.rules.find((entry) => entry.id === replayRule.value);
-    const coverage = get("replay-coverage");
-    const currentEvent = replaySelect.value;
-    const scopeData = scopedData();
-    const matched = rule ? core.matchingEvents(scopeData, rule) : data.events;
-    const allTargetSamples = rule ? core.matchingEvents(scopeData, {
-      ...rule, sources: selectableSourceIds, threshold: "normal", topics: [],
-    }) : data.events;
-    const matchedCounts = countBySource(matched);
-    const browse = Boolean(rule && replayBrowse.checked);
-    get("replay-browse-control").hidden = !rule;
-    renderReplayScope(rule, countBySource(allTargetSamples), matchedCounts);
-
-    const samples = [...(browse ? allTargetSamples : matched)].sort(
-      (a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp)
-    );
-    replaySelect.replaceChildren();
-    for (const event of samples) {
-      replaySelect.add(new Option(sources.get(event.sourceId).name + " · " + event.title, event.id));
-    }
-    if (samples.some((sample) => sample.id === currentEvent)) replaySelect.value = currentEvent;
-    if (!samples.length) replaySelect.add(new Option("暂无匹配样本", ""));
-    replaySelect.disabled = !samples.length;
-    get("run-replay").disabled = !samples.length;
-    coverage.textContent = rule
-      ? "已选 " + rule.sources.length + " 个来源，" + matchedCounts.size + " 个来源有命中，匹配 " +
-        matched.length + " 条。该订阅标的共 " + allTargetSamples.length + " 条本地样本。" +
-        (browse ? " 当前显示全部样本，回放仍按已启用订阅匹配。" : "") +
-        (rule.active ? "" : " 该订阅已暂停。")
-      : samples.length + " 条本地历史样本";
-    renderReplayOriginal();
-    feedback("replay-feedback", "");
-    renderAlerts();
     window.dispatchEvent(new Event("monitor-alert-scope-change"));
-  }
-
-  function runReplay(eventId) {
-    if (!eventId) return;
-    const outcome = core.replay(scopedData(), state.rules, state.alerts, eventId);
-    let message;
-    if (!outcome.matchedCount) message = "未命中已启用订阅。可检查标的、来源、类型或重要性条件。";
-    else if (!outcome.createdCount) message = "命中 " + outcome.matchedCount + " 条订阅。已有对应渠道记录，重复回放未新增通知。";
-    else message = "命中 " + outcome.matchedCount + " 条订阅，生成 " + outcome.createdCount + " 个渠道预览。";
-
-    if (state.alerts !== outcome.alerts) {
-      state.alerts = outcome.alerts;
-      message = saveState(message.replace(/。$/, "")) + "。";
-    }
-    renderAlerts();
-    feedback("replay-feedback", message);
   }
 
   function renderSources() {
@@ -476,7 +305,7 @@
       for (const entry of source.accessLinks ?? []) actions.append(link(entry.label + " ↗", entry.url, true));
       card.append(
         heading,
-        node("p", "source-kind", source.type + " · " + (sourceSampleCounts.get(source.id) ?? 0) + " 条历史样本"),
+        node("p", "source-kind", source.type),
         node("p", "source-detail", source.detail),
         node("p", "source-check"),
         actions
@@ -521,7 +350,6 @@
     }
     state.settings = { provider, model, baseUrl, recipient };
     renderSettings();
-    renderAlerts();
     feedback("settings-feedback", saveState("本机设置已保存"));
   }
 
@@ -536,17 +364,7 @@
   ruleForm.addEventListener("submit", saveRule);
   settingsForm.addEventListener("submit", saveSettings);
   get("add-rule").addEventListener("click", () => openEditor());
-  get("new-rule").addEventListener("click", () => openEditor());
   get("export-monitor-rules").addEventListener("click", exportSubscriptions);
   get("import-monitor-rules").addEventListener("change", importSubscriptions);
-  replayRule.addEventListener("change", () => {
-    replayBrowse.checked = false;
-    renderReplayOptions();
-  });
-  replayBrowse.addEventListener("change", renderReplayOptions);
-  replaySelect.addEventListener("change", renderReplayOriginal);
-  get("replay-form").addEventListener("submit", (event) => {
-    event.preventDefault();
-    runReplay(replaySelect.value);
-  });
+  alertRule.addEventListener("change", renderAlertScope);
 })();

@@ -107,7 +107,27 @@ function validateModelRequest(provider, model, key, prompt) {
     }
 }
 
-async function requestJson(provider, key, body, fetchImpl) {
+function responseReceipt(provider, endpoint, model, key, data, headers) {
+    const safeId = value => typeof value === "string" && /^[A-Za-z0-9._:-]{1,160}$/.test(value)
+        && !value.includes(key) ? value : "";
+    const ids = [
+        ["body.request_id", safeId(data.request_id)],
+        ["header.x-request-id", safeId(headers?.get?.("x-request-id"))],
+        ["body.id", safeId(data.id)]
+    ];
+    const [requestIdSource, requestId] = ids.find(([, value]) => value) ?? ["", ""];
+    return {
+        provider,
+        endpoint,
+        requestedModel: model,
+        returnedModel: safeId(data.model),
+        requestId,
+        requestIdSource,
+        receivedAt: new Date().toISOString()
+    };
+}
+
+async function requestJson(provider, key, body, fetchImpl, onReceipt) {
     const { label, endpoint } = providers[provider];
     const signal = AbortSignal.timeout(25_000);
     const timeoutError = `${label} 25 秒内未完成请求。请稍后重试。`;
@@ -136,16 +156,21 @@ async function requestJson(provider, key, body, fetchImpl) {
         throw new Error(`${label} ${message}`);
     }
 
+    let data;
     try {
-        return await response.json();
+        data = await response.json();
     } catch {
         throw new Error(signal.aborted ? timeoutError : `${label} 返回的数据无法读取。请稍后重试。`);
     }
+    if (typeof onReceipt === "function" && data && typeof data === "object" && !Array.isArray(data)) {
+        onReceipt(responseReceipt(provider, endpoint, body.model, key, data, response.headers));
+    }
+    return data;
 }
 
-async function requestModel({ provider, model, key, prompt, instructions }, fetchImpl = fetch) {
+async function requestModel({ provider, model, key, prompt, instructions, onReceipt }, fetchImpl = fetch) {
     validateModelRequest(provider, model, key, prompt);
-    const data = await requestJson(provider, key, requestBody(provider, model, prompt, instructions), fetchImpl);
+    const data = await requestJson(provider, key, requestBody(provider, model, prompt, instructions), fetchImpl, onReceipt);
     const output = responseText(provider, data).trim();
     if (!output) {
         throw new Error(`${providers[provider].label} 未返回可显示的文本。请重试或更换模型。`);
@@ -153,7 +178,7 @@ async function requestModel({ provider, model, key, prompt, instructions }, fetc
     return output.slice(0, MAX_OUTPUT_LENGTH).toWellFormed();
 }
 
-async function requestSearchPlan({ provider, model, key, instructions, prompt, tool }, fetchImpl = fetch) {
+async function requestSearchPlan({ provider, model, key, instructions, prompt, tool, onReceipt }, fetchImpl = fetch) {
     validateModelRequest(provider, model, key, prompt);
     const { name, description, parameters } = tool ?? {};
     if (typeof name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(name) ||
@@ -172,7 +197,7 @@ async function requestSearchPlan({ provider, model, key, instructions, prompt, t
         body.tools = [{ type: "function", function: definition }];
         body.tool_choice = "auto";
     }
-    const data = await requestJson(provider, key, body, fetchImpl);
+    const data = await requestJson(provider, key, body, fetchImpl, onReceipt);
     const calls = provider === "OpenAI"
         ? (Array.isArray(data?.output) ? data.output.filter(item => item?.type === "function_call") : [])
         : data?.choices?.[0]?.message?.tool_calls;

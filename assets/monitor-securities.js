@@ -22,11 +22,10 @@
     ["NYSEAMERICAN", "NYSEAMERICAN"], ["AMEX", "NYSEAMERICAN"], ["XASE", "NYSEAMERICAN"],
   ]);
   const legacyStocks = new Map([
-    ["NASDAQ:NVDA", { id: "nvda", aliases: ["NVIDIA", "NVIDIA Corporation", "英偉達"], cik: "1045810" }],
-    ["SZ:300750", { id: "catl", aliases: ["宁德时代", "寧德時代", "CATL"] }],
+    ["NASDAQ:NVDA", { id: "nvda", aliases: ["NVIDIA", "NVIDIA Corporation", "英偉達"], memberOf: ["ai-chips"] }],
+    ["SZ:300750", { id: "catl", aliases: ["宁德时代", "寧德時代", "CATL"], memberOf: ["ev-battery"] }],
     ["HK:03750", { id: "catl-hk", aliases: ["宁德时代", "寧德時代", "CATL"] }],
   ]);
-  const legacyCodes = new Map([...legacyStocks].map(([code, stock]) => [stock.id, code]));
   const listedCiks = new Map([["NASDAQ:NVDA", "1045810"]]);
   const hkexListingIds = new Map([["00700", "7609"], ["01211", "2696"]]);
 
@@ -93,6 +92,7 @@
     const key = market + ":" + symbol;
     const legacy = legacyStocks.get(key);
     const code = usMarkets.includes(market) ? key : symbol + "." + market;
+    const memberOf = extra.memberOf ?? legacy?.memberOf;
     return {
       id: legacy?.id ?? "stock:" + key,
       label: text(name) || code,
@@ -103,7 +103,7 @@
       symbol,
       aliases: [...new Set([...aliases(legacy?.aliases), ...aliases(extra.aliases)])],
       ...(extra.cik ? { cik: extra.cik } : {}),
-      ...(extra.memberOf?.length ? { memberOf: extra.memberOf } : {}),
+      ...(memberOf?.length ? { memberOf } : {}),
       ...(extra.custom ? { custom: true } : {}),
     };
   }
@@ -116,20 +116,7 @@
   }
 
   function createRegistry(data, customTargets = []) {
-    const entries = new Map();
-    for (const target of data.targets) {
-      const legacyCode = legacyCodes.get(target.id);
-      if (!legacyCode) {
-        entries.set(target.id, target);
-        continue;
-      }
-      const [market, symbol] = legacyCode.split(":");
-      const legacy = legacyStocks.get(legacyCode);
-      entries.set(target.id, {
-        ...target,
-        ...makeStock(market, symbol, target.label, { ...target, cik: legacy.cik }),
-      });
-    }
+    const entries = new Map(data.targets.map((target) => [target.id, target]));
 
     const catalogs = [window.monitorSecurityRows ?? [], window.monitorShRows ?? [], window.monitorSzRows ?? []];
     for (const catalog of catalogs) {
@@ -225,10 +212,10 @@
         url: "https://www.sse.com.cn/assortment/stock/list/info/announcement/index.shtml?productId=" + symbol,
       };
     }
-    if (market === "SZ" && symbol === "300750") {
+    if (market === "SZ") {
       return {
-        label: "巨潮资讯公司公告",
-        url: "https://www.cninfo.com.cn/new/disclosure/stock?orgId=GD165627&stockCode=300750#latestAnnouncement",
+        label: "巨潮资讯按代码查询",
+        url: "https://www.cninfo.com.cn/new/fulltextSearch?keyWord=" + symbol,
       };
     }
     const listingId = market === "HK" ? hkexListingIds.get(symbol) : "";
