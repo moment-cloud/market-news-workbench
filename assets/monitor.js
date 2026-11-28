@@ -68,6 +68,7 @@
       openEditor(null, false);
       renderRules();
       feedback("runtime-import-feedback", saved);
+      window.dispatchEvent(new Event("monitor-subscriptions-change"));
     } catch {
       feedback("runtime-import-feedback", "无法导入。请选择文件版工作台导出的订阅 JSON。", true);
     }
@@ -82,6 +83,15 @@
   function scopedData() {
     return { ...data, securityRegistry: targetPicker.registry() };
   }
+
+  window.getMonitorAlertScope = (candidateEvents) => {
+    const rule = state.rules.find((entry) => entry.id === replayRule.value) ?? null;
+    if (!rule) return { rule, events: candidateEvents };
+    const archiveSources = data.sources.filter((source) => rule.sources.includes(source.id))
+      .map((source) => ({ ...source, selectable: true }));
+    const matched = core.matchingEvents({ ...scopedData(), sources: archiveSources, events: candidateEvents }, rule);
+    return { rule, events: matched };
+  };
 
   function countBySource(samples) {
     const counts = new Map();
@@ -219,6 +229,7 @@
           const ruleIndex = state.rules.findIndex((entry) => entry.id === rule.id);
           get("rule-list").children[ruleIndex]?.querySelector(".rule-controls button:last-child")?.focus();
           feedback("rule-feedback", saveState(rule.active ? "订阅已暂停" : "订阅已启用"));
+          window.dispatchEvent(new Event("monitor-subscriptions-change"));
         }),
         button("查看匹配", () => {
           replayRule.value = rule.id;
@@ -242,7 +253,7 @@
     if (active.length === 0) overview.append(node("p", "empty-copy", "当前没有启用的订阅。"));
     if (active.length > 3) overview.append(link("查看全部 " + active.length + " 条已启用订阅", "#subscriptions"));
     const selectedRule = replayRule.value;
-    replayRule.replaceChildren(new Option("全部历史样本", ""));
+    replayRule.replaceChildren(new Option("全部资讯与回放", ""));
     for (const rule of state.rules) {
       replayRule.add(new Option(rule.name + (rule.active ? "" : " · 已暂停"), rule.id));
     }
@@ -279,6 +290,7 @@
     openEditor(rule, false);
     renderRules();
     feedback("rule-feedback", saveState("订阅已保存，可查看本机样本或同步给联网采集"));
+    window.dispatchEvent(new Event("monitor-subscriptions-change"));
   }
 
   function information(label, value) {
@@ -339,8 +351,20 @@
     const count = get("nav-count");
     count.textContent = String(records.length);
     count.hidden = !records.length;
-    list.replaceChildren(...records.map((record) => renderAlert(record, events.get(record.eventId))));
-    if (!records.length) list.append(node("p", "monitor-panel empty-copy", "暂无通知。回放一条历史样本，查看订阅命中结果。"));
+    const scope = window.getMonitorAlertScope(records.map((record) => events.get(record.eventId)));
+    const matchedIds = new Set(scope.events.map((event) => event.id));
+    const visible = records.flatMap((record) => {
+      if (!scope.rule) return [record];
+      if (!matchedIds.has(record.eventId)) return [];
+      const matches = record.matches.filter((match) => match.ruleId === scope.rule.id)
+        .map((match) => ({ ...match, ruleName: scope.rule.name }));
+      return matches.length ? [{ ...record, matches }] : [];
+    });
+    list.replaceChildren(...visible.map((record) => renderAlert(record, events.get(record.eventId))));
+    if (!visible.length) {
+      const message = scope.rule ? "该订阅暂无回放通知。可回放上方匹配的历史样本。" : "暂无通知。回放一条历史样本，查看订阅命中结果。";
+      list.append(node("p", "monitor-panel empty-copy", message));
+    }
   }
 
   function renderReplayScope(rule, localCounts, matchedCounts) {
@@ -420,6 +444,8 @@
       : samples.length + " 条本地历史样本";
     renderReplayOriginal();
     feedback("replay-feedback", "");
+    renderAlerts();
+    window.dispatchEvent(new Event("monitor-alert-scope-change"));
   }
 
   function runReplay(eventId) {
@@ -504,7 +530,6 @@
   openEditor(null, false);
   renderSources();
   renderSettings();
-  renderAlerts();
   showView();
 
   window.addEventListener("hashchange", () => showView(true));

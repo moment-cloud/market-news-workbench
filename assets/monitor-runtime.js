@@ -29,13 +29,17 @@
   const agentFeedback = get("runtime-agent-feedback");
   const inbox = get("runtime-inbox");
   const inboxFilter = get("runtime-inbox-filter");
+  const inboxAge = get("runtime-inbox-age");
+  const scopeScan = get("runtime-scope-scan");
+  const scopeFeedback = get("runtime-scope-feedback");
   const sourceLabels = new Map([
-    ["sse", "上交所公告"], ["nvidia", "NVIDIA 新闻室"], ["choice", "Choice 资讯"],
+    ["sse", "上交所公告"], ["nvidia", "NVIDIA 新闻室"], ["choice", "Choice 资讯"], ["cninfo", "巨潮资讯公告"],
   ]);
   const field = (name) => form.elements.namedItem(name);
   const timeFormat = new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "short",
   });
+  const localDate = new Intl.DateTimeFormat("zh-CN", { timeZone: "Asia/Shanghai", dateStyle: "medium" });
   const analysisStates = {
     pending: "待进行模型分析",
     skipped: "未使用模型分析",
@@ -48,6 +52,7 @@
   let refreshing = false;
   let requestVersion = 0;
   let intervalDirty = false;
+  let rulesSyncPending = false;
 
   function node(tag, className = "", text = "") {
     const element = document.createElement(tag);
@@ -124,7 +129,7 @@
     field("id").value = model?.id ?? "";
     field("label").value = model?.label ?? "";
     field("provider").value = model?.provider ?? "";
-    field("model").value = model?.model ?? "";
+    renderModelOptions(model?.model);
     field("key").value = "";
     field("key").required = !model?.hasKey;
     cancelEdit.hidden = !model;
@@ -132,6 +137,18 @@
     const submit = get("runtime-model-submit");
     if (heading) heading.textContent = model ? "编辑模型" : "添加模型";
     if (submit) submit.textContent = model ? "保存修改" : "保存新模型";
+  }
+
+  function renderModelOptions(selected = "") {
+    const select = field("model");
+    const provider = runtime?.modelProviders?.[field("provider").value];
+    const available = Array.isArray(provider?.models) ? provider.models : [];
+    const entries = new Map(available.map(({ id, label }) => [id, label || id]));
+    if (!entries.size && provider?.defaultModel) entries.set(provider.defaultModel, provider.defaultModel);
+    if (selected && !entries.has(selected)) entries.set(selected, selected + "（已有配置）");
+    const placeholder = new Option(provider ? "请选择模型" : "请先选择提供商", "");
+    select.replaceChildren(placeholder, ...Array.from(entries, ([id, label]) => new Option(label, id)));
+    select.value = selected;
   }
 
   function renderModels() {
@@ -145,7 +162,7 @@
       const card = node("article", "runtime-model-card");
       const title = node("div", "rule-row-title");
       title.append(node("strong", "", model.label || model.model));
-      if (active) title.append(node("span", "state-chip enabled", "当前分析模型"));
+      if (active) title.append(node("span", "state-chip enabled", "当前检索与摘要模型"));
       const tested = displayTime(model.testedAt);
       const state = tested ? "测试通过 · " + tested :
         model.environment ? "从启动环境读取" : !model.hasKey ? "未保存 API Key" : "还未通过连接测试";
@@ -159,8 +176,8 @@
         button("测试连接（消耗 API 额度）", () => mutate(
           "/api/models/test", { id: model.id }, modelFeedback, "正在发送一条测试请求…", "模型连接测试通过。"
         ), locked || !model.hasKey),
-        button("设为分析模型", () => mutate(
-          "/api/models/activate", { id: model.id }, modelFeedback, "正在切换模型…", "已切换分析模型。"
+        button("启用此模型", () => mutate(
+          "/api/models/activate", { id: model.id }, modelFeedback, "正在切换模型…", "已切换检索与摘要模型。"
         ), locked || active || !model.hasKey || !tested)
       );
       card.append(title, node("p", "", model.provider + " · " + model.model), node("p", "", state));
@@ -176,6 +193,13 @@
     const entry = node("div");
     entry.append(node("dt", "", label), node("dd", "", String(value)));
     return entry;
+  }
+
+  function searchStatus(search) {
+    if (search?.status === "model") return "已调用检索工具 · " + search.model + " · 成功查询 " + search.successfulJobs + " 项";
+    if (search?.status === "fallback") return "模型检索失败，已尝试直接查询来源";
+    if (search?.status === "source-only") return "直接查询来源";
+    return "";
   }
 
   function renderAgent() {
@@ -200,21 +224,38 @@
     if (state.enabled && displayTime(state.nextScan)) facts.append(statusEntry("下次检查", displayTime(state.nextScan)));
     const symbolCount = Array.isArray(state.scannedSymbols) ? state.scannedSymbols.length : state.scannedSymbols;
     if (Number.isFinite(symbolCount)) facts.append(statusEntry("最近检查标的", symbolCount));
-    if (typeof state.latestPublication === "string" && state.latestPublication) {
-      facts.append(statusEntry("来源最新发布日期", state.latestPublication.slice(0, 10)));
+    if (Number.isFinite(Date.parse(state.latestPublication))) {
+      facts.append(statusEntry("来源最新发布日期", localDate.format(new Date(state.latestPublication))));
     }
     if (state.lastResult) facts.append(statusEntry("检查结果", redact(state.lastResult)));
+    const search = searchStatus(state.lastSearch);
+    if (search) facts.append(statusEntry("最近检索方式", search));
     agentStatus.replaceChildren(facts);
     if (state.lastError) agentStatus.append(node("p", "runtime-error", redact(state.lastError)));
+    if (state.lastSearch?.error) agentStatus.append(node("p", "runtime-error", redact(state.lastSearch.error)));
     if (!testedModel && !activeModel?.environment) {
-      agentStatus.append(node("p", "field-help", "采集可独立运行。启用模型后，公开资讯会附上摘要和核对点。"));
+      agentStatus.append(node("p", "field-help", "启用模型后，模型会发起检索，并为查到的公开资讯生成摘要和核对点。"));
     }
   }
 
   function renderInbox() {
     if (!inbox || !runtime) return;
     const terms = inboxFilter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    const visible = runtime.inbox.filter(({ event }) => {
+    const records = runtime.inbox.filter((item) => item?.event);
+    const scope = window.getMonitorAlertScope?.(records.map(({ event }) => event));
+    const matches = new Set(scope?.events.map((event) => event.id));
+    const age = inboxAge?.value ?? "all";
+    const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
+    if (scopeScan) {
+      scopeScan.hidden = false;
+      scopeScan.disabled = mutating || runtime.agent.running || !scope?.rule?.active;
+    }
+    const visible = records.filter(({ event }) => {
+      if (scope?.rule && !matches.has(event.id)) return false;
+      if (age !== "all") {
+        const timestamp = Date.parse(event.timestamp);
+        if (!Number.isFinite(timestamp) || (age === "recent" ? timestamp < cutoff : timestamp >= cutoff)) return false;
+      }
       const text = [event.title, sourceLabels.get(event.sourceId),
         ...(event.securities ?? []).flatMap(({ market, symbol }) => [symbol, symbol + "." + market, market + ":" + symbol]),
       ].join(" ").toLowerCase();
@@ -234,9 +275,14 @@
       if (published) article.append(node("p", "", "发布时间 · " + published));
       if (displayTime(item.addedAt)) article.append(node("p", "", "采集时间 · " + displayTime(item.addedAt)));
       if (event.summary) article.append(node("p", "", event.summary));
-      if (Array.isArray(item.hits) && item.hits.length) {
+      if (scope?.rule) {
+        article.append(node("p", "", "符合当前订阅 · " + scope.rule.name));
+      } else if (Array.isArray(item.hits) && item.hits.length) {
         const hits = item.hits.filter((value) => typeof value === "string");
         if (hits.length) article.append(node("p", "", "命中订阅 · " + hits.join("、")));
+      }
+      if (typeof item.searchModel === "string" && item.searchModel.trim()) {
+        article.append(node("p", "field-help", "模型调用检索 · " + item.searchModel));
       }
       const analysis = typeof item.analysis === "string" ? item.analysis.trim() : "";
       if (analysis) {
@@ -260,13 +306,15 @@
     });
     inbox.replaceChildren(...cards);
     if (!cards.length) {
-      const message = terms.length ? "没有符合搜索条件的联网资讯。" : "暂无联网资讯。请先启用订阅，再在「模型与通知」立即检查。";
+      const message = terms.length || age !== "all" ? "没有符合搜索条件的联网资讯。" :
+        scope?.rule ? "该订阅暂无匹配的联网资讯。可检查上方选中的订阅。" :
+          "暂无联网资讯。请先启用订阅，再在「模型与通知」立即检查。";
       inbox.append(node("p", "monitor-panel empty-copy", message));
     }
   }
 
   function renderSourceHealth() {
-    for (const id of ["sse", "nvidia"]) {
+    for (const id of ["sse", "nvidia", "cninfo"]) {
       const card = document.querySelector('[data-source-id="' + id + '"]');
       if (!card) continue;
       const check = runtime.agent.sourceHealth?.[id];
@@ -335,6 +383,7 @@
       feedback(modelFeedback, error.message, true);
     } finally {
       refreshing = false;
+      processPendingRuleSync();
     }
   }
 
@@ -347,13 +396,36 @@
     try {
       runtime = await fetchRuntime(path, payload, submittedKey);
       afterSuccess?.();
-      feedback(message, success);
+      feedback(message, typeof success === "function" ? success(runtime) : success);
     } catch (error) {
       feedback(message, error.message, true);
     } finally {
       mutating = false;
       render();
+      processPendingRuleSync();
     }
+  }
+
+  function processPendingRuleSync() {
+    if (!rulesSyncPending || mutating || !runtime) return;
+    rulesSyncPending = false;
+    if (!runtime.agent.enabled) return;
+    const snapshot = window.getMonitorSubscriptions?.();
+    const message = get("rule-feedback");
+    if (!snapshot || !message) return;
+    mutate("/api/agent/sync", snapshot, message, "订阅已保存，正在同步给后台…", (state) => state.agent.enabled
+      ? "订阅已保存并同步给后台。" : "订阅已保存。当前没有可采集的启用订阅，已停止后台采集。");
+  }
+
+  function scanSelectedRule() {
+    const rule = window.getMonitorAlertScope?.([]).rule;
+    const customTargets = window.getMonitorSubscriptions?.().customTargets;
+    if (!rule?.active || !Array.isArray(customTargets)) return;
+    mutate("/api/agent/scan", { rules: [rule], customTargets }, scopeFeedback, "正在检查「" + rule.name + "」…", ({ agent }) => {
+      const current = window.getMonitorAlertScope?.([]).rule;
+      if (current?.id !== rule.id) return "";
+      return [searchStatus(agent.lastSearch), agent.lastResult, agent.lastError].filter(Boolean).join(" · ");
+    });
   }
 
   function withSubscriptions(action, enabled) {
@@ -387,14 +459,22 @@
     feedback(modelFeedback, "");
     field("label").focus();
   });
-  field("provider").addEventListener("change", () => {
-    field("model").placeholder = runtime?.modelProviders?.[field("provider").value]?.defaultModel || "填写模型 ID";
-  });
+  field("provider").addEventListener("change", () => renderModelOptions());
   agentToggle.addEventListener("click", () => withSubscriptions("settings", !runtime?.agent.enabled));
   scanNow.addEventListener("click", () => withSubscriptions("scan"));
   agentSync?.addEventListener("click", () => withSubscriptions("sync"));
   interval.addEventListener("change", () => { intervalDirty = true; });
   inboxFilter.addEventListener("input", renderInbox);
+  inboxAge?.addEventListener("change", renderInbox);
+  if (scopeScan && scopeFeedback) scopeScan.addEventListener("click", scanSelectedRule);
+  window.addEventListener("monitor-alert-scope-change", () => {
+    if (scopeFeedback) feedback(scopeFeedback, "");
+    renderInbox();
+  });
+  window.addEventListener("monitor-subscriptions-change", () => {
+    rulesSyncPending = true;
+    processPendingRuleSync();
+  });
 
   editModel();
   render();

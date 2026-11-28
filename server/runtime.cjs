@@ -4,15 +4,18 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 const { randomUUID } = require("node:crypto");
-const { providers, requestModel, protectKey, unprotectKey } = require("./providers.cjs");
+const { providers, requestModel, requestSearchPlan, protectKey, unprotectKey } = require("./providers.cjs");
 const { fetchSseAnnouncements } = require("./sse.cjs");
+const { fetchSzseAnnouncements } = require("./szse.cjs");
 const { fetchNvidiaNews } = require("./nvidia.cjs");
 const { runChoiceSdk, choiceError, toChoiceEvents } = require("./choice.cjs");
 const { enrichmentPrompt, parseEnrichment } = require("./enrichment.cjs");
+const { searchPlanRequest, orderedJobs } = require("./search-plan.cjs");
 
 const intervals = [5, 15, 30, 60];
 const defaultInterval = 15;
 const supportedSymbol = /^(?:60[0135]|68[89])[0-9]{3}$/;
+const shenzhenSymbol = /^(?:00[0-3]|30[01])[0-9]{3}$/;
 const choiceCodePattern = /^(?:(?:60[0135]|688)\d{3}\.SH|(?:00[0-3]|30[01])\d{3}\.SZ)$/;
 const choiceKeyPattern = /^[A-Za-z0-9._~+/-]{8,510}={0,2}$/;
 const modelIdPattern = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
@@ -22,7 +25,7 @@ for (const asset of ["monitor-data", "monitor-security-rows", "monitor-sh-rows",
   vm.runInContext(fs.readFileSync(path.join(assetDir, asset + ".js"), "utf8"), context, { filename: asset + ".js" });
 }
 const { monitorData: data, monitorSecurities: securities, monitorCore: core } = context.window;
-const publicSources = new Map([["sse", "上交所公告"], ["nvidia", "NVIDIA 新闻室"]]);
+const publicSources = new Map([["sse", "上交所公告"], ["cninfo", "巨潮资讯公告"], ["nvidia", "NVIDIA 新闻室"]]);
 const historicalSse = new Map(data.events.filter((event) => event.sourceId === "sse").map((event) => [
   new URL(event.url).pathname.split("/").at(-1), event.summary,
 ]));
@@ -36,6 +39,11 @@ class AppError extends Error {
 
 function text(value, max) {
   return typeof value === "string" ? value.trim().slice(0, max) : "";
+}
+
+function byLatestPublication(a, b) {
+  return Date.parse(b.event.timestamp) - Date.parse(a.event.timestamp) ||
+    Date.parse(b.addedAt) - Date.parse(a.addedAt);
 }
 
 function selectedValues(values, allowed) {
@@ -66,6 +74,12 @@ function prepareRules(body, choiceAvailable) {
         targets.add(target.id);
         sources.add("sse");
       }
+      if (request.sources.includes("cninfo") && market === "SZ" && shenzhenSymbol.test(symbol)) {
+        const key = "cninfo:" + code;
+        jobs.set(key, { key, sourceId: "cninfo", symbol, market, code });
+        targets.add(target.id);
+        sources.add("cninfo");
+      }
       if (request.sources.includes("nvidia") && market === "NASDAQ" && symbol === "NVDA") {
         jobs.set("nvidia:NVDA", { key: "nvidia:NVDA", sourceId: "nvidia", symbol, market, code: "NASDAQ:NVDA" });
         targets.add(target.id);
@@ -80,6 +94,7 @@ function prepareRules(body, choiceAvailable) {
     }
     if (!targets.size) continue;
     rules.push({
+      id: text(request.id, 100),
       name: text(request.name, 60) || "资讯订阅",
       targets: [...targets],
       sources: [...sources],
@@ -93,9 +108,11 @@ function prepareRules(body, choiceAvailable) {
 function createRuntime({
   stateDir,
   fetchAnnouncements = fetchSseAnnouncements,
+  fetchShenzhenAnnouncements = fetchSzseAnnouncements,
   fetchPressReleases = fetchNvidiaNews,
   choiceSdk = runChoiceSdk,
   callModel = requestModel,
+  planSearch = requestSearchPlan,
   encrypt = protectKey,
   decrypt = unprotectKey,
   env = process.env,
@@ -106,6 +123,7 @@ function createRuntime({
   const blankAgent = {
     enabled: false, rules: [], jobs: [], customTargets: [], lastScan: "", scannedSymbols: [],
     latestPublication: "", lastError: "", lastResult: "", cursors: {}, sourceHealth: {}, intervalMinutes: defaultInterval,
+    lastSearch: null,
   };
   const blankChoice = { cipher: "", sdkReady: null, allowLocalUse: false, state: "", verifiedAt: "", count: 0, lastCode: "" };
   let state = { models: [], activeModelId: "", inbox: [], agent: blankAgent, choice: blankChoice };
@@ -142,13 +160,13 @@ function createRuntime({
   }
 
   function status() {
-    const { enabled, lastScan, lastError, lastResult, scannedSymbols, latestPublication, rules, intervalMinutes, sourceHealth } = state.agent;
+    const { enabled, lastScan, lastError, lastResult, scannedSymbols, latestPublication, rules, intervalMinutes, sourceHealth, lastSearch } = state.agent;
     return {
       version: 1,
       source: "sse",
       commercial: { choice: choiceStatus() },
       modelProviders: Object.fromEntries(Object.entries(providers).map(([id, provider]) => [id, {
-        baseUrl: provider.baseUrl, defaultModel: provider.defaultModel,
+        baseUrl: provider.baseUrl, defaultModel: provider.defaultModel, models: provider.models,
       }])),
       browserKeyStorage: process.platform === "win32",
       models: allModels().map(({ id, provider, model, label, cipher, testedAt, lastError, environment }) => ({
@@ -157,9 +175,9 @@ function createRuntime({
       activeModelId: modelReady()?.id ?? "",
       agent: {
         enabled, intervalMinutes, lastScan, lastError, lastResult, scannedSymbols, latestPublication, nextScan,
-        configuredRules: rules.length, running, sourceHealth,
+        configuredRules: rules.length, running, sourceHealth, lastSearch,
       },
-      inbox: [...state.inbox].reverse().slice(0, 60),
+      inbox: [...state.inbox].sort(byLatestPublication),
     };
   }
 
@@ -228,6 +246,7 @@ function createRuntime({
 
   async function fetchJob(job) {
     if (job.sourceId === "sse") return fetchAnnouncements(job.symbol);
+    if (job.sourceId === "cninfo") return fetchShenzhenAnnouncements(job.symbol);
     if (job.sourceId === "nvidia") return fetchPressReleases(job.symbol);
     if (!choiceStatus().available) throw new Error("Choice 尚未验证资讯权限。");
     return withChoiceSession(async () => {
@@ -339,7 +358,7 @@ function createRuntime({
 
   function validateScope(scope) {
     if (!scope.rules.length || !scope.jobs.length) {
-      throw new AppError(400, "请启用可联网的订阅，例如英伟达与 NVIDIA 新闻室，或沪市个股与上海证券交易所。");
+      throw new AppError(400, "请启用有对应联网来源的订阅。深市个股选巨潮资讯，沪市个股选上海证券交易所，英伟达选 NVIDIA 新闻室。");
     }
     if (scope.jobs.length > 10) throw new AppError(400, "本机试运行每轮最多检查 10 个来源与标的组合，请缩小订阅范围。");
   }
@@ -366,20 +385,22 @@ function createRuntime({
     const intervalMinutes = body.intervalMinutes ?? state.agent.intervalMinutes;
     if (!intervals.includes(intervalMinutes)) throw new AppError(400, "请从支持的采集间隔中选择。");
     const intervalChanged = intervalMinutes !== state.agent.intervalMinutes;
+    const previousKeys = new Set(state.agent.jobs.map(({ key }) => key));
+    const hasNewJob = scope.jobs.some(({ key }) => !previousKeys.has(key));
     changeState((next) => {
       Object.assign(next.agent, scope);
       next.agent.intervalMinutes = intervalMinutes;
       if (!scope.rules.length) next.agent.enabled = false;
     });
-    if (intervalChanged || !state.agent.enabled) schedule();
+    if (hasNewJob || intervalChanged || !state.agent.enabled) schedule(hasNewJob);
   }
 
-  async function analyzeInbox(limit, manual) {
+  async function analyzeInbox(limit, manual, matchesRule) {
     const pending = state.inbox.filter((item) =>
-      publicSources.has(item.event.sourceId) &&
+      publicSources.has(item.event.sourceId) && matchesRule(item.event).length &&
       (["pending", "skipped"].includes(item.analysisStatus) ||
         (item.analysisStatus === "failed" && (item.analysisAttempts ?? 1) < 3))
-    ).reverse().slice(0, limit);
+    ).sort(byLatestPublication).slice(0, limit);
     for (const item of pending) {
       if (!manual && !state.agent.enabled) break;
       const configured = modelReady();
@@ -408,6 +429,29 @@ function createRuntime({
     }
   }
 
+  async function searchJobs(jobs) {
+    const scope = jobs.filter((job) => publicSources.has(job.sourceId));
+    const configured = modelReady();
+    if (!configured || !scope.length) {
+      return { jobs, status: "source-only", model: "", modelJobs: new Set(), error: "" };
+    }
+    try {
+      const order = orderedJobs(await planSearch({
+        provider: configured.provider, model: configured.model, key: modelKey(configured),
+        ...searchPlanRequest(scope, publicSources),
+      }), scope);
+      return {
+        jobs: [...order, ...jobs.filter((job) => !publicSources.has(job.sourceId))],
+        status: "model", model: configured.model, modelJobs: new Set(order.map(({ key }) => key)), error: "",
+      };
+    } catch (error) {
+      return {
+        jobs, status: "fallback", model: configured.model, modelJobs: new Set(),
+        error: text(error.message, 180) || "模型未发出有效的检索工具调用。",
+      };
+    }
+  }
+
   async function scan(scope, manual = false) {
     validateScope(scope);
     if (running) throw new AppError(409, "正在执行另一轮采集。");
@@ -416,14 +460,18 @@ function createRuntime({
     const errors = [];
     const observations = new Map();
     try {
-      for (const job of scope.jobs) {
+      const plan = await searchJobs(scope.jobs);
+      for (const job of plan.jobs) {
         if (closed || (!manual && !state.agent.enabled)) break;
         const health = observations.get(job.sourceId) ?? { checked: 0, succeeded: 0, records: 0, error: "" };
         observations.set(job.sourceId, health);
         health.checked += 1;
         try {
-          const rows = await fetchJob(job);
-          if (!Array.isArray(rows)) throw new Error("来源未返回有效记录。");
+          const found = await fetchJob(job);
+          if (!Array.isArray(found)) throw new Error("来源未返回有效记录。");
+          const rows = found.filter((event) => event.sourceId === job.sourceId &&
+            event.securities?.some(({ symbol, market }) => symbol === job.symbol && market === job.market));
+          if (found.length && !rows.length) throw new Error("来源返回的证券代码与订阅范围不符。");
           refreshed.set(job.key, { job, rows });
           health.succeeded += 1;
           health.records += rows.length;
@@ -437,9 +485,13 @@ function createRuntime({
       const currentJobs = new Set(currentScope.jobs.map((job) => job.key));
       const registry = securities.createRegistry(data, currentScope.customTargets);
       const seen = new Set(state.inbox.map(({ id }) => id));
+      const reconfirmed = new Set();
       const candidates = new Map();
       const enabledSources = data.sources.map((source) => source.id === "choice"
         ? { ...source, selectable: choiceStatus().available } : source);
+      const matchesRule = (event) => currentScope.rules.filter((rule) =>
+        core.matchingEvents({ ...data, sources: enabledSources, events: [event], securityRegistry: registry }, rule).length
+      );
       const interrupted = !manual && !state.agent.enabled;
       let firstBaseline = false;
       for (const [key, { rows }] of refreshed) {
@@ -447,14 +499,17 @@ function createRuntime({
         const baseline = state.agent.cursors[key];
         if (!baseline) firstBaseline = true;
         if (interrupted) continue;
+        const searchModel = plan.modelJobs.has(key) ? plan.model : "";
         let firstHits = 0;
         for (const event of rows) {
           if (!manual && !baseline && firstHits >= 3) break;
-          if (seen.has(event.id) || (!manual && baseline?.includes(event.id))) continue;
-          const matching = currentScope.rules.filter((rule) =>
-            core.matchingEvents({ ...data, sources: enabledSources, events: [event], securityRegistry: registry }, rule).length
-          );
+          const matching = matchesRule(event);
           if (!matching.length) continue;
+          if (seen.has(event.id)) {
+            if (searchModel) reconfirmed.add(event.id);
+            continue;
+          }
+          if (!manual && baseline?.includes(event.id)) continue;
           firstHits += 1;
           const filename = new URL(event.url).pathname.split("/").at(-1);
           const summary = event.sourceId === "sse" ? historicalSse.get(filename) ?? event.summary : event.summary;
@@ -464,7 +519,7 @@ function createRuntime({
             prior.hits = [...new Set([...prior.hits, ...hits])];
             prior.securities = [...prior.securities, ...event.securities];
           } else {
-            candidates.set(event.id, { ...event, summary, hits });
+            candidates.set(event.id, { ...event, summary, hits, searchModel });
           }
         }
       }
@@ -483,9 +538,10 @@ function createRuntime({
           }
         }
         const addedAt = new Date().toISOString();
-        for (const { hits, ...event } of [...rows].reverse()) {
+        for (const record of next.inbox) if (reconfirmed.has(record.id)) record.searchModel = plan.model;
+        for (const { hits, searchModel, ...event } of [...rows].reverse()) {
           next.inbox.push({
-            id: event.id, event, hits, addedAt, publishedAt: event.displayTime, analysis: "", analysisError: "",
+            id: event.id, event, hits, searchModel, addedAt, publishedAt: event.displayTime, analysis: "", analysisError: "",
             analysisStatus: event.sourceId === "choice" ? "local-only" : modelReady() ? "pending" : "skipped",
           });
         }
@@ -497,6 +553,10 @@ function createRuntime({
           };
         }
         next.agent.lastScan = addedAt;
+        next.agent.lastSearch = {
+          status: plan.status, model: plan.model, at: addedAt, jobs: plan.modelJobs.size,
+          successfulJobs: [...refreshed.keys()].filter((key) => plan.modelJobs.has(key)).length, error: plan.error,
+        };
         next.agent.scannedSymbols = [...new Set([...refreshed.values()].map(({ job }) => job.code))];
         next.agent.latestPublication = latest ?? "";
         next.agent.lastError = errors.join(" · ").slice(0, 700);
@@ -504,7 +564,7 @@ function createRuntime({
         if (!manual && firstBaseline && !interrupted) next.agent.lastResult += " 首轮每个来源与标的组合最多收录三条，后续跟踪新增。";
         if (manual && !rows.length && refreshed.size) next.agent.lastResult += " 暂无符合条件且未收录的资讯。";
       });
-      if (!interrupted) await analyzeInbox(3, manual);
+      if (!interrupted) await analyzeInbox(3, manual, matchesRule);
     } finally {
       running = false;
     }

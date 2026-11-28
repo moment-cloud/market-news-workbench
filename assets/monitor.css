@@ -188,6 +188,8 @@
 .runtime-inbox-panel > label { display: block; font-weight: 650; margin-bottom: .35rem; }
 .runtime-inbox-panel > input { display: block; width: min(100%, 30rem); margin-bottom: .8rem; }
 .runtime-inbox-panel h3 { margin: .2rem 0; }
+.live-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); gap: .75rem; margin-bottom: .8rem; }
+.live-filters .monitor-form { margin: 0; }
 .feature-content { min-width: 0; }
 .featured-event h2 { overflow-wrap: anywhere; }
 .runtime-analysis { background: #f5f1fa; padding: .5rem .66rem; border-radius: .4rem; margin: .45rem 0; font-size: .9rem; }

@@ -1,6 +1,6 @@
 # 金融资讯监控工作台
 
-订阅感兴趣的股票，由后台定时检查公开资讯。工作台按证券代码和订阅条件筛选，保留来源、发布时间、采集时间、命中原因及原文链接。配置外部大模型后，采集 Agent 可以为命中的消息生成摘要，提示哪些细节还需查阅原文。用户据此核对消息并作出自己的判断。
+订阅感兴趣的股票，由后台定时检索公开资讯。配置外部大模型后，采集 Agent 调用检索工具，从已选来源获取订阅证券的真实记录，再生成摘要和原文核对点。工作台按证券代码、来源和订阅条件筛选，保留发布时间、采集时间及原文链接。
 
 ## 快速开始
 
@@ -10,26 +10,27 @@
 npm start
 ```
 
-1. 进入「我的订阅」，按名称或代码添加标的。第一次运行可选择香江控股 `600162.SH` 与「上海证券交易所」，或选择英伟达 `NVDA` 与「NVIDIA 新闻室」。首次检查可使用不限事件类型、包含普通消息的规则。
-2. 进入「模型与通知」，点击「立即检查」。打开「资讯记录」，从标题或证券代码搜索，核对原文、发布时间、采集时间和匹配订阅。
+1. 进入「我的订阅」，搜索常山北明 `000158.SZ`，勾选「巨潮资讯 / 深证信」。首次检索可使用不限事件类型、包含普通消息的规则。也可用香江控股 `600162.SH` 与「上海证券交易所」，或英伟达 `NVDA` 与「NVIDIA 新闻室」。
+2. 进入「资讯记录」，在顶部选择对应订阅并点击「立即检索该订阅」。联网资讯包含新增与可回查的公告，可按发布时间选「最近 7 天」或「更早」。同一个订阅筛选同时作用于联网资讯与内置回放。
 3. 在「模型与通知」选择 5、15、30 或 60 分钟，再点击「开启持续采集」。默认间隔为 15 分钟。每个新来源与标的组合首次自动检查最多收录三条，再跟踪新增。网页关闭后，进程仍可采集。电脑休眠、关机或服务退出时，采集暂停。
 
 GitHub 用于阅读代码和说明。运行版包含后台进程，需要在本机启动服务。主流程使用 Node.js 内置模块，运行公开来源无需安装第三方 SDK 或提供平台密钥。
 
 ## 接入外部模型
 
-模型配置与来源权限分别管理。公开来源可独立采集，外部模型用来整理已采集的公开消息。
+模型配置与来源权限分别管理。启用模型后，后台只接受模型调用 `search_public_disclosures` 时返回的已订阅来源与证券组合。后台访问官方来源并核对证券代码和原文，保留记录注明实际使用的检索模型。
 
-- **Windows 页面配置**：在「模型与通知」选择 OpenAI 或智谱，填写账号实际开放的模型 ID 和模型 API Key，保存后先测试连接，再设为采集 Agent 使用的模型。密钥由 Windows DPAPI 按当前 Windows 用户加密后保存。
+- **Windows 页面配置**：在「模型与通知」选择 OpenAI 或智谱，从下拉列表选择账号可用的模型，填写模型 API Key，保存后先测试连接，再启用。密钥由 Windows DPAPI 按当前 Windows 用户加密后保存。
 - **进程环境配置**：运行前设置 `NEWS_AGENT_MODEL_PROVIDER`（`openai` 或 `zhipu`）、`NEWS_AGENT_MODEL_ID`、`NEWS_AGENT_MODEL_API_KEY`。这一方式适合 Linux、macOS 和外部部署的进程管理器。三个值齐备时，环境配置可作为默认分析模型，密钥不会写入工作台的状态文件。
 
-模型接收公开消息的标题、时间、证券代码和已知来源信息，每轮最多分析三条。用户可连接自己的账号测试，在「资讯记录」中核对模型摘要和原文核对点。模型异常时，已经采集的来源记录仍可查看。
+「模型与通知」报告最近一轮的检索方式。模型工具调用失败时，工作台回退到直接查询来源并说明原因。摘要只接收公开消息的标题、时间、证券代码和已知来源信息，每轮最多分析三条。
 
 ## 来源范围
 
 | 来源 | 采集范围 | 接入方式 |
 | --- | --- | --- |
 | [上海证券交易所](https://www.sse.com.cn/) | 支持范围内的沪市 A 股公开公告 | 读取按证券组织的公开公告列表，保留公告 PDF 原文链接 |
+| [巨潮资讯公开公告](https://www.cninfo.com.cn/new/commonUrl?url=disclosure%2Flist%2Fnotice) | 支持范围内的深市 A 股近 90 天公开公告 | 核对公告所属证券代码，保留官方 PDF 原文 |
 | [NVIDIA 新闻室](https://investor.nvidia.com/investor-resources/rss/default.aspx) | `NVDA` 相关的公司官方新闻稿 | 读取官方 RSS，保留新闻稿原文链接 |
 | [东方财富 Choice](https://quantapi.eastmoney.com/Upload/EMQuantAPI_Python.html) | 已验证权限的个股资讯 | 可选。需官方 Python SDK 和资讯账号权限，元数据留在本机 |
 | Wind、东方财富股吧等调研来源 | 调研目录或历史回放，具体状态见来源页 | 持续采集取决于相应的数据接口及授权 |
@@ -40,8 +41,9 @@ GitHub 用于阅读代码和说明。运行版包含后台进程，需要在本�
 
 ```mermaid
 flowchart LR
-  A[定时任务或立即检查] --> B[读取已订阅的来源]
-  B --> C[规范化、匹配和去重]
+  A[定时任务或按订阅检索] --> B[模型请求调用检索工具]
+  B --> C[查官方原文并核对证券代码]
+  A -->|无模型或模型异常| C
   C --> D[保存来源记录]
   D --> E[站内资讯记录]
   D --> F[外部模型整理公开消息]
@@ -52,8 +54,8 @@ flowchart LR
 | --- | --- |
 | [`server/index.cjs`](server/index.cjs) | 本机 HTTP 服务及配置接口 |
 | [`server/runtime.cjs`](server/runtime.cjs) | 订阅、调度、去重、采集记录与模型调用 |
-| [`server/sse.cjs`](server/sse.cjs)、[`server/nvidia.cjs`](server/nvidia.cjs) | 公告列表和官方新闻稿适配器 |
-| [`server/providers.cjs`](server/providers.cjs)、[`server/enrichment.cjs`](server/enrichment.cjs) | 模型请求、Windows 密钥保护与摘要校验 |
+| [`server/sse.cjs`](server/sse.cjs)、[`server/szse.cjs`](server/szse.cjs)、[`server/nvidia.cjs`](server/nvidia.cjs) | 公开公告与官方新闻稿适配器 |
+| [`server/providers.cjs`](server/providers.cjs)、[`server/search-plan.cjs`](server/search-plan.cjs)、[`server/enrichment.cjs`](server/enrichment.cjs) | 模型请求、密钥保护、工具调用验证与摘要校验 |
 | [`assets/`](assets/) | 工作台界面、证券名录和历史样本 |
 
 ```sh

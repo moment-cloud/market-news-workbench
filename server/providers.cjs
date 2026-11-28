@@ -3,18 +3,32 @@
 const { spawnSync } = require("node:child_process");
 const { join } = require("node:path");
 
+function modelOptions(...entries) {
+    return Object.freeze(entries.map(([id, label]) => Object.freeze({ id, label })));
+}
+
 const providers = Object.freeze({
     OpenAI: Object.freeze({
         label: "OpenAI",
         baseUrl: "https://api.openai.com/v1",
         endpoint: "https://api.openai.com/v1/responses",
-        defaultModel: "gpt-6.2-sol"
+        defaultModel: "gpt-6.2-sol",
+        models: modelOptions(
+            ["gpt-6.2-sol", "GPT-6.2 Sol"],
+            ["gpt-6-luna", "GPT-6 Luna"],
+            ["gpt-6.2-astra", "GPT-6.2 Astra"]
+        )
     }),
     智谱: Object.freeze({
         label: "智谱",
         baseUrl: "https://open.bigmodel.cn/api/paas/v4",
         endpoint: "https://open.bigmodel.cn/api/paas/v4/chat/completions",
-        defaultModel: "glm-5.3"
+        defaultModel: "glm-5.3",
+        models: modelOptions(
+            ["glm-5.3-flash", "GLM-5.3-Flash"],
+            ["glm-5.3-flashx", "GLM-5.3-FlashX"],
+            ["glm-5.3", "GLM-5.3"]
+        )
     })
 });
 
@@ -41,7 +55,7 @@ function requestBody(provider, model, prompt, instructions) {
     if (provider === "OpenAI") {
         const body = { model, input: prompt, max_output_tokens: 512, store: false };
         if (instructions) body.instructions = instructions;
-        if (/^gpt-6\.2-sol(?:-|$)/i.test(model)) {
+        if (/^gpt-(?:6\.2-(?:sol|astra)|6-luna)(?:-|$)/i.test(model)) {
             body.reasoning = { effort: "low" };
         }
         return body;
@@ -78,7 +92,7 @@ function responseText(provider, data) {
     return typeof content === "string" ? content : "";
 }
 
-async function requestModel({ provider, model, key, prompt, instructions }, fetchImpl = fetch) {
+function validateModelRequest(provider, model, key, prompt) {
     if (!Object.hasOwn(providers, provider)) {
         throw new Error("请选择受支持的模型服务。");
     }
@@ -91,7 +105,9 @@ async function requestModel({ provider, model, key, prompt, instructions }, fetc
     if (typeof prompt !== "string" || !prompt.trim()) {
         throw new Error("模型请求内容为空。");
     }
+}
 
+async function requestJson(provider, key, body, fetchImpl) {
     const { label, endpoint } = providers[provider];
     const signal = AbortSignal.timeout(25_000);
     const timeoutError = `${label} 25 秒内未完成请求。请稍后重试。`;
@@ -103,7 +119,7 @@ async function requestModel({ provider, model, key, prompt, instructions }, fetc
                 Authorization: `Bearer ${key}`,
                 "Content-Type": "application/json"
             },
-            body: JSON.stringify(requestBody(provider, model, prompt, instructions)),
+            body: JSON.stringify(body),
             redirect: "manual",
             signal
         });
@@ -120,17 +136,56 @@ async function requestModel({ provider, model, key, prompt, instructions }, fetc
         throw new Error(`${label} ${message}`);
     }
 
-    let data;
     try {
-        data = await response.json();
+        return await response.json();
     } catch {
         throw new Error(signal.aborted ? timeoutError : `${label} 返回的数据无法读取。请稍后重试。`);
     }
+}
+
+async function requestModel({ provider, model, key, prompt, instructions }, fetchImpl = fetch) {
+    validateModelRequest(provider, model, key, prompt);
+    const data = await requestJson(provider, key, requestBody(provider, model, prompt, instructions), fetchImpl);
     const output = responseText(provider, data).trim();
     if (!output) {
-        throw new Error(`${label} 未返回可显示的文本。请重试或更换模型。`);
+        throw new Error(`${providers[provider].label} 未返回可显示的文本。请重试或更换模型。`);
     }
     return output.slice(0, MAX_OUTPUT_LENGTH).toWellFormed();
+}
+
+async function requestSearchPlan({ provider, model, key, instructions, prompt, tool }, fetchImpl = fetch) {
+    validateModelRequest(provider, model, key, prompt);
+    const { name, description, parameters } = tool ?? {};
+    if (typeof name !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(name) ||
+        typeof description !== "string" || !description.trim() || parameters?.type !== "object") {
+        throw new Error("资讯检索工具配置无效。");
+    }
+
+    const body = requestBody(provider, model, prompt, instructions);
+    const definition = { name, description, parameters };
+    if (provider === "OpenAI") {
+        body.max_output_tokens = 1024;
+        body.tools = [{ type: "function", ...definition, strict: true }];
+        body.tool_choice = { type: "function", name };
+        body.parallel_tool_calls = false;
+    } else {
+        body.tools = [{ type: "function", function: definition }];
+        body.tool_choice = "auto";
+    }
+    const data = await requestJson(provider, key, body, fetchImpl);
+    const calls = provider === "OpenAI"
+        ? (Array.isArray(data?.output) ? data.output.filter(item => item?.type === "function_call") : [])
+        : data?.choices?.[0]?.message?.tool_calls;
+    if (!Array.isArray(calls) || calls.length !== 1) {
+        throw new Error("模型未发起一次有效的资讯检索工具调用。");
+    }
+    const [call] = calls;
+    const result = provider === "OpenAI" ? call : call?.type === "function" ? call.function : null;
+    if (result?.name !== name || typeof result.arguments !== "string" || !result.arguments.trim() ||
+        result.arguments.length > MAX_OUTPUT_LENGTH) {
+        throw new Error("模型返回的资讯检索工具参数无效。");
+    }
+    return result.arguments;
 }
 
 function isBase64(value) {
@@ -198,4 +253,4 @@ function unprotectKey(cipher) {
     return plaintext;
 }
 
-module.exports = { providers, requestModel, protectKey, unprotectKey };
+module.exports = { providers, requestModel, requestSearchPlan, protectKey, unprotectKey };

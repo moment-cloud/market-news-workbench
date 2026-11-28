@@ -172,18 +172,30 @@
         <header class="workspace-heading">
           <div><h1 id="alerts-heading" tabindex="-1">资讯记录</h1><p>搜索采集结果，查看原文、发布时间和订阅命中原因。</p></div>
         </header>
+        <section class="monitor-panel replay-panel" aria-label="资讯与回放筛选">
+          <label for="replay-rule">按订阅筛选资讯与回放</label>
+          <select id="replay-rule"><option value="">全部订阅</option></select>
+          <div id="replay-scope" class="replay-scope" hidden></div>
+          <button id="runtime-scope-scan" class="m-button primary" type="button" hidden>立即检索该订阅</button>
+          <p id="runtime-scope-feedback" class="form-feedback" role="status"></p>
+        </section>
         <section id="runtime-inbox-panel" class="runtime-inbox-panel" aria-labelledby="runtime-inbox-heading" hidden>
-          <div class="panel-heading"><h2 id="runtime-inbox-heading">本机联网资讯</h2><a href="#settings">管理采集</a></div>
-          <label for="runtime-inbox-filter">搜索联网资讯</label>
-          <input id="runtime-inbox-filter" type="search" placeholder="标题、股票代码或来源" maxlength="100">
+          <div class="panel-heading"><h2 id="runtime-inbox-heading">联网资讯</h2><a href="#settings">管理采集</a></div>
+          <div class="monitor-panel live-filters">
+            <div class="monitor-form">
+              <label for="runtime-inbox-filter">搜索联网资讯</label>
+              <input id="runtime-inbox-filter" type="search" placeholder="标题、股票代码或来源" maxlength="100">
+            </div>
+            <div class="monitor-form">
+              <label for="runtime-inbox-age">发布时间</label>
+              <select id="runtime-inbox-age"><option value="all">全部时间</option><option value="recent">最近 7 天</option><option value="older">更早</option></select>
+            </div>
+          </div>
           <div id="runtime-inbox" class="alert-list"></div>
         </section>
         <form id="replay-form" class="monitor-panel replay-panel">
-          <label for="replay-rule">查看订阅的匹配范围</label>
-          <select id="replay-rule"><option value="">全部历史样本</option></select>
-          <div id="replay-scope" class="replay-scope" hidden></div>
           <label id="replay-browse-control" class="monitor-option" hidden><input id="replay-browse" type="checkbox"> 显示该订阅标的的全部本地样本</label>
-          <label for="replay-select">历史样本</label>
+          <label for="replay-select">内置回放样本</label>
           <div class="replay-controls">
             <select id="replay-select" name="event" required></select>
             <button id="run-replay" type="submit" class="m-button primary">回放所选消息 <span aria-hidden="true">→</span></button>
@@ -202,7 +214,7 @@
         </header>
         <aside class="monitor-note">
           <strong>公开资讯采集</strong>
-          <p>本机服务可采集上交所公告和 NVIDIA 新闻室 RSS。来源卡片会报告最近的采集结果。其他来源的历史样本可在资讯记录中回放。</p>
+          <p>本机服务可查询巨潮资讯深市公告、上交所公告和 NVIDIA 新闻室 RSS。来源卡片会报告最近的检索结果。</p>
           <p>股吧帖子需单独申请数据接口或授权供数。<a href="http://127.0.0.1:8742/#sources">打开本机运行版的来源设置</a></p>
         </aside>
         <section id="choice-access" class="monitor-panel source-access" aria-labelledby="choice-access-title" hidden>
@@ -257,12 +269,12 @@
               <select id="runtime-model-provider" name="provider" required>
                 <option value="">请选择</option><option value="OpenAI">OpenAI</option><option value="智谱">智谱</option>
               </select>
-              <label for="runtime-model-id">模型 ID</label>
-              <input id="runtime-model-id" name="model" type="text" maxlength="100" required placeholder="填写账号可调用的模型 ID">
+              <label for="runtime-model-id">模型</label>
+              <select id="runtime-model-id" name="model" required><option value="">请先选择提供商</option></select>
               <label for="runtime-model-key">API Key</label>
               <input id="runtime-model-key" name="key" type="password" maxlength="512" autocomplete="new-password">
               <p class="field-help">使用提供商的官方 API 地址。密钥由本机服务以当前 Windows 账户加密保存。编辑时可留空以保留原密钥。</p>
-              <p class="field-help">连接测试成功后可启用模型。模型只接收公开资讯的标题、时间和来源等元数据。</p>
+              <p class="field-help">连接测试成功后可启用模型。已启用的模型会用检索工具查找已选证券的公开资讯，再为来源记录生成摘要。</p>
               <div class="runtime-actions">
                 <button class="m-button primary" id="runtime-model-submit" type="submit">保存新模型</button>
                 <button class="m-button secondary" id="runtime-model-cancel" type="button" hidden>取消编辑</button>
@@ -273,7 +285,7 @@
           </section>
           <section class="monitor-panel monitor-form" aria-labelledby="runtime-agent-title">
             <div class="panel-heading"><h2 id="runtime-agent-title">资讯采集 Agent</h2></div>
-            <p class="field-help">按订阅的标的和来源定时采集。已启用的模型会给公开资讯生成摘要和原文核对点。</p>
+            <p class="field-help">按订阅的证券代码和来源定时检索新消息及可回查记录。可在本页核对检索是否由模型发起。</p>
             <label for="runtime-agent-interval">采集间隔</label>
             <select id="runtime-agent-interval">
               <option value="5">5 分钟</option><option value="15" selected>15 分钟</option>
@@ -302,8 +314,20 @@
               <option value="">请选择</option><option value="OpenAI">OpenAI</option><option value="智谱">智谱</option>
               <option value="DeepSeek">DeepSeek</option><option value="自定义兼容接口">自定义兼容接口</option>
             </select>
-            <label for="model-id">模型 ID</label>
-            <input type="text" id="model-id" name="model" maxlength="100" placeholder="输入提供商给出的模型 ID">
+            <label for="model-id">模型</label>
+            <select id="model-id" name="model">
+              <option value="">请选择</option>
+              <optgroup label="智谱">
+                <option value="glm-5.3-flash">GLM-5.3-Flash</option>
+                <option value="glm-5.3-flashx">GLM-5.3-FlashX</option>
+                <option value="glm-5.3">GLM-5.3</option>
+              </optgroup>
+              <optgroup label="OpenAI">
+                <option value="gpt-6.2-sol">GPT-6.2 Sol</option>
+                <option value="gpt-6-luna">GPT-6 Luna</option>
+                <option value="gpt-6.2-astra">GPT-6.2 Astra</option>
+              </optgroup>
+            </select>
             <label for="model-endpoint">API 地址（自定义接口必填）</label>
             <input type="url" id="model-endpoint" name="baseUrl" maxlength="300" placeholder="https://api.example.com/v1">
             <p class="field-help">文件版可以保存配置草稿。密钥、连接测试和采集均在本机运行版使用。</p>

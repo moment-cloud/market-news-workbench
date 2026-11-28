@@ -17,7 +17,7 @@
   const sources = [
     { id: "nvidia", name: "NVIDIA 新闻室", type: "官方披露", status: "有历史样本", detail: "公司公告及 RSS 可浏览，回放使用公司原文。", selectable: true, url: "https://investor.nvidia.com/investor-resources/rss/default.aspx" },
     { id: "sec", name: "SEC EDGAR", type: "官方披露", status: "有历史样本", detail: "监管文件及收件时间可回查。", selectable: true, url: "https://www.sec.gov/about/rss-feeds" },
-    { id: "cninfo", name: "巨潮资讯 / 深证信", type: "官方披露", status: "有历史样本", detail: "已有公告原文样本，深证信数据服务试用及展示授权待确认。", selectable: true, url: "https://www.cninfo.com.cn/new/disclosure/stock?orgId=GD165627&stockCode=300750#latestAnnouncement" },
+    { id: "cninfo", name: "巨潮资讯 / 深证信", type: "官方披露", status: "有历史样本", detail: "本机运行版可按深市证券代码查询巨潮资讯近期公开公告。深证信的数据服务另有授权。", selectable: true, url: "https://www.cninfo.com.cn/new/commonUrl?url=disclosure%2Flist%2Fnotice", linkLabel: "查看公开公告" },
     { id: "sse", name: "上海证券交易所", type: "官方披露", status: "有历史样本", detail: "可按证券代码核对沪市公司公告。此处收录公开披露的历史样本。", selectable: true, url: "https://www.sse.com.cn/" },
     { id: "shfe", name: "上海期货交易所", type: "官方披露", status: "有历史样本", detail: "交易所通知可回查，行情数据另有口径与使用条件。", selectable: true, url: "https://www.shfe.com.cn/" },
     { id: "sato", name: "SATO Technologies", type: "官方披露", status: "有历史样本", detail: "数据中心运营商的公开部署公告。", selectable: true, url: "https://corp.bysato.com/news/sato-ai-customer-nvidia-b300-gpus-quebec" },

@@ -9,13 +9,15 @@ const { setTimeout: wait } = require("node:timers/promises");
 const { createServer } = require("../server/index.cjs");
 const { createRuntime } = require("../server/runtime.cjs");
 const { fetchNvidiaNews } = require("../server/nvidia.cjs");
-const { requestModel } = require("../server/providers.cjs");
+const { fetchSzseAnnouncements } = require("../server/szse.cjs");
+const { requestModel, requestSearchPlan } = require("../server/providers.cjs");
 
 const target = [{ market: "NASDAQ", symbol: "NVDA" }];
 const scope = {
   rules: [{ name: "公司公告", active: true, sources: ["nvidia"], targets: ["stock:NASDAQ:NVDA"], threshold: "normal" }],
 };
 const fixtureKey = "test-only-model-credential";
+const planFor = async ({ prompt }) => JSON.stringify({ job_ids: JSON.parse(prompt).lookups.map(({ job_id }) => job_id) });
 const sample = (id, date) => ({
   id, sourceId: "nvidia", title: "示例公司发布业务更新 " + id, summary: "这是测试用公开资讯。",
   securities: target, sectors: [], targets: [], topic: "operations", importance: "normal",
@@ -59,6 +61,7 @@ test("the HTTP workflow saves originals, enriches via the activated model, and d
   const calls = [];
   const { server, start } = createServer({
     port: 0, stateDir, env: {}, fetchPressReleases: async () => records,
+    planSearch: planFor,
     encrypt: () => "test-ciphertext", decrypt: () => fixtureKey,
     callModel: async (request) => {
       calls.push(request);
@@ -91,6 +94,8 @@ test("the HTTP workflow saves originals, enriches via the activated model, and d
     assert.equal(checked.body.inbox.length, 2);
     assert.equal(checked.body.inbox[0].id, "id-two");
     assert.equal(checked.body.inbox[0].analysisVerify, "请核对是否披露项目规模。");
+    assert.equal(checked.body.inbox[0].searchModel, "test-model");
+    assert.equal(checked.body.agent.lastSearch.successfulJobs, 1);
     assert.deepEqual(checked.body.inbox[0].hits, ["公司公告"]);
     assert.equal(checked.body.agent.sourceHealth.nvidia.succeeded, 1);
     assert.equal((await post("/api/agent/scan", scope)).body.inbox.length, 2);
@@ -121,6 +126,7 @@ test("the scheduler persists its interval and cursor and isolates model and sour
   const options = {
     stateDir,
     env: { NEWS_AGENT_MODEL_PROVIDER: "zhipu", NEWS_AGENT_MODEL_ID: "test-model", NEWS_AGENT_MODEL_API_KEY: fixtureKey },
+    planSearch: planFor,
     fetchPressReleases: async () => {
       if (outage) throw new Error("模拟来源中断");
       return rows;
@@ -182,4 +188,110 @@ test("official model transports keep instructions separate from source data", as
     });
     assert.equal(result, "成功");
   }
+});
+
+test("a Shenzhen-only subscription uses the model's tool call and rejects unrelated results", async (t) => {
+  const stateDir = scratch(t);
+  const original = sample("sz-exact", "2026-11-28");
+  original.sourceId = "cninfo";
+  original.securities = [{ market: "SZ", symbol: "000158" }];
+  let validPlan = true;
+  let retrievals = 0;
+  const runtime = createRuntime({
+    stateDir,
+    env: { NEWS_AGENT_MODEL_PROVIDER: "zhipu", NEWS_AGENT_MODEL_ID: "glm-5.3-flash", NEWS_AGENT_MODEL_API_KEY: fixtureKey },
+    planSearch: async (request) => {
+      assert.equal(request.tool.name, "search_public_disclosures");
+      assert.equal(JSON.parse(request.prompt).lookups[0].security_code, "000158.SZ");
+      assert.equal(request.model, "glm-5.3-flash");
+      return validPlan ? planFor(request) : '{"job_ids":["600162"]}';
+    },
+    fetchShenzhenAnnouncements: async (symbol) => {
+      assert.equal(symbol, "000158");
+      retrievals++;
+      return [
+        original,
+        { ...original, id: "sz-other", securities: [{ market: "SH", symbol: "600162" }] },
+      ];
+    },
+    fetchAnnouncements: async () => assert.fail("The Shanghai adapter is outside this scope"),
+    callModel: async () => '{"summary":"公司发布公告。","verify":"请查阅官方原文。"}',
+  });
+  try {
+    const scope = { rules: [{
+      id: "sz-fixture", active: true, name: "常山北明", sources: ["cninfo", "sse"], targets: ["stock:SZ:000158"],
+    }] };
+    await runtime.scanNow(scope);
+    assert.equal(retrievals, 1);
+    assert.equal(runtime.status().agent.lastSearch.status, "model");
+    assert.equal(runtime.status().agent.lastSearch.successfulJobs, 1);
+    assert.deepEqual(runtime.status().inbox.map(({ id }) => id), ["sz-exact"]);
+    assert.equal(runtime.status().inbox[0].searchModel, "glm-5.3-flash");
+    validPlan = false;
+    await runtime.scanNow(scope);
+    assert.equal(retrievals, 2);
+    assert.equal(runtime.status().agent.lastSearch.status, "fallback");
+    assert.equal(runtime.status().agent.lastSearch.successfulJobs, 0);
+    assert.deepEqual(runtime.status().inbox.map(({ id }) => id), ["sz-exact"]);
+  } finally { runtime.close(); }
+});
+
+test("native tool transports require actual tool calls and reject invented search results", async () => {
+  const tool = { name: "search_public_disclosures", description: "Search the specified scopes", parameters: {
+    type: "object", properties: { job_ids: { type: "array", items: { type: "string" } } },
+    required: ["job_ids"], additionalProperties: false,
+  } };
+  const args = '{"job_ids":["cninfo:000158.SZ"]}';
+  for (const provider of ["OpenAI", "智谱"]) {
+    const request = { provider, model: "test-model", key: fixtureKey, prompt: "检索 000158.SZ", tool };
+    const returned = await requestSearchPlan(request, async (_url, init) => {
+      const sent = JSON.parse(init.body);
+      if (provider === "OpenAI") {
+        assert.equal(sent.tools[0].name, tool.name);
+        return Response.json({ output: [{ type: "function_call", name: tool.name, arguments: args }] });
+      }
+      assert.equal(sent.tool_choice, "auto");
+      assert.equal(sent.tools[0].function.name, tool.name);
+      return Response.json({ choices: [{ message: { tool_calls: [{
+        id: "call_test", type: "function", function: { name: tool.name, arguments: args },
+      }] } }] });
+    });
+    assert.equal(returned, args);
+    await assert.rejects(requestSearchPlan(request, async () => Response.json(
+      provider === "OpenAI" ? { output_text: args } : { choices: [{ message: { content: args } }] }
+    )), /工具/);
+  }
+});
+
+test("CNINFO uses the exact issuer and keeps its disclosure date and official PDF", async () => {
+  const issuer = "gssz0000158";
+  const metadata = {
+    secCode: "000158", secName: "常山北明", orgId: issuer, announcementTitle: "重大诉讼公告",
+    announcementTime: Date.parse("2026-11-28T00:00:00+08:00"),
+    announcementId: "1225692483", adjunctUrl: "finalpage/2026-11-28/1225692483.PDF",
+  };
+  let calls = 0;
+  const records = await fetchSzseAnnouncements("000158", async (url, options) => {
+    calls++;
+    if (calls === 1) {
+      assert.equal(new URL(url).pathname, "/new/information/topSearch/query");
+      assert.equal(options.body.get("keyWord"), "000158");
+      return Response.json([{ code: "000158", category: "A股", orgId: issuer }]);
+    }
+    assert.equal(new URL(url).pathname, "/new/hisAnnouncement/query");
+    assert.equal(options.body.get("stock"), "000158," + issuer);
+    assert.equal(options.body.has("searchkey"), false);
+    return Response.json({ hasMore: false, announcements: [
+      { ...metadata, orgId: "unknown" },
+      { ...metadata, secCode: "600162" },
+      { ...metadata, adjunctUrl: "https://example.com/finalpage/2026-11-28/1225692483.PDF" },
+      metadata, metadata,
+    ] });
+  }, Date.parse("2026-11-28T09:00:00+08:00"));
+  assert.equal(calls, 2);
+  assert.equal(records.length, 1);
+  assert.deepEqual(records[0].securities, [{ market: "SZ", symbol: "000158" }]);
+  assert.equal(records[0].displayTime, "2026-11-28 · 巨潮资讯披露");
+  assert.equal(records[0].topic, "risk");
+  assert.equal(records[0].url, "https://static.cninfo.com.cn/finalpage/2026-11-28/1225692483.PDF");
 });
