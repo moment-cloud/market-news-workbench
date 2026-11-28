@@ -25,6 +25,7 @@
   let editingRule = null;
   const targetPicker = window.createMonitorTargetPicker(data, state.customTargets);
   window.getMonitorSubscriptions = () => ({ rules: state.rules, customTargets: state.customTargets });
+  window.getMonitorMailRecipient = () => state.settings.recipient;
 
   function exportSubscriptions() {
     const exportData = { format: "finance-monitor-subscriptions-v1", ...window.getMonitorSubscriptions() };
@@ -71,13 +72,36 @@
     return { ...data, securityRegistry: targetPicker.registry() };
   }
 
-  window.getMonitorAlertScope = (candidateEvents) => {
-    const rule = state.rules.find((entry) => entry.id === alertRule.value) ?? null;
-    if (!rule) return { rule, events: candidateEvents };
+  function recordScope(scope, rule, events) {
     const archiveSources = data.sources.filter((source) => rule.sources.includes(source.id))
       .map((source) => ({ ...source, selectable: true }));
-    const matched = core.matchingEvents({ ...scopedData(), sources: archiveSources, events: candidateEvents }, rule);
-    return { rule, events: matched };
+    return { ...scope, sources: archiveSources, events };
+  }
+
+  window.getMonitorAlertScope = (events) => {
+    const rule = state.rules.find((entry) => entry.id === alertRule.value) ?? null;
+    return { rule, events: rule ? core.matchingEvents(recordScope(scopedData(), rule, events), rule) : events };
+  };
+
+  function publicationTime(event) {
+    const timestamp = Date.parse(event?.timestamp);
+    return Number.isFinite(timestamp) ? timestamp : -Infinity;
+  }
+
+  window.getMonitorLatestBySubscription = (events) => {
+    const scope = scopedData();
+    const sorted = [...events].sort((a, b) => publicationTime(b) - publicationTime(a));
+    return state.rules.map((rule) => ({
+      rule,
+      event: core.firstMatchingEvent(recordScope(scope, rule, sorted), rule),
+    })).sort((a, b) => publicationTime(b.event) - publicationTime(a.event));
+  };
+
+  window.showMonitorRuleAlerts = (ruleId) => {
+    if (!state.rules.some((rule) => rule.id === ruleId)) return;
+    alertRule.value = ruleId;
+    renderAlertScope();
+    activateView("alerts");
   };
 
   function node(tag, className, text) {
@@ -186,7 +210,38 @@
     }
   }
 
-  function renderRule(rule, editable) {
+  function confirmDeleteRule(rule, row, controls, trigger) {
+    const confirmation = node("div", "rule-delete-confirm");
+    const question = "删除订阅「" + rule.name + "」？";
+    confirmation.setAttribute("role", "group");
+    confirmation.setAttribute("aria-label", question);
+    const actions = node("div", "rule-controls");
+    const cancel = button("取消", () => {
+      confirmation.remove();
+      controls.hidden = false;
+      trigger.focus();
+    });
+    const confirm = button("确认删除", () => {
+      const index = state.rules.findIndex((entry) => entry.id === rule.id);
+      if (index === -1) return;
+      state.rules = state.rules.filter((entry) => entry.id !== rule.id);
+      if (editingRule === rule.id) openEditor(null, false);
+      renderRules();
+      const nextIndex = Math.min(index, state.rules.length - 1);
+      const nextRule = get("rule-list").children[nextIndex]?.querySelector(".rule-controls button");
+      (nextRule ?? get("add-rule")).focus();
+      feedback("rule-feedback", saveState("已删除订阅「" + rule.name + "」"));
+      window.dispatchEvent(new Event("monitor-subscriptions-change"));
+    });
+    confirm.classList.add("danger");
+    actions.append(cancel, confirm);
+    confirmation.append(node("p", "field-help", question), actions);
+    controls.hidden = true;
+    row.append(confirmation);
+    cancel.focus();
+  }
+
+  function renderRule(rule) {
     const row = node("article", "rule-row");
     const heading = node("div", "rule-row-title");
     heading.append(
@@ -199,38 +254,31 @@
       return target.assetType === "stock" ? target.label + " " + target.code : target.label;
     });
     row.append(heading, node("p", "", targetNames.join("、") + " · " + rule.sources.length + " 个来源"));
-    if (editable) {
-      const controls = node("div", "rule-controls");
-      controls.append(
-        button("编辑", () => openEditor(rule)),
-        button(rule.active ? "暂停" : "启用", () => {
-          state.rules = state.rules.map((entry) => entry.id === rule.id ? { ...entry, active: !entry.active } : entry);
-          renderRules();
-          const ruleIndex = state.rules.findIndex((entry) => entry.id === rule.id);
-          get("rule-list").children[ruleIndex]?.querySelector(".rule-controls button:last-child")?.focus();
-          feedback("rule-feedback", saveState(rule.active ? "订阅已暂停" : "订阅已启用"));
-          window.dispatchEvent(new Event("monitor-subscriptions-change"));
-        }),
-        button("查看匹配", () => {
-          alertRule.value = rule.id;
-          renderAlertScope();
-          activateView("alerts");
-        })
-      );
-      row.append(controls);
-    }
+    const controls = node("div", "rule-controls");
+    const remove = button("删除", () => confirmDeleteRule(rule, row, controls, remove));
+    remove.classList.add("danger");
+    remove.setAttribute("aria-label", "删除订阅 " + rule.name);
+    controls.append(
+      button("编辑", () => openEditor(rule)),
+      button(rule.active ? "暂停" : "启用", () => {
+        state.rules = state.rules.map((entry) => entry.id === rule.id ? { ...entry, active: !entry.active } : entry);
+        renderRules();
+        const ruleIndex = state.rules.findIndex((entry) => entry.id === rule.id);
+        get("rule-list").children[ruleIndex]?.querySelector(".rule-controls button:nth-child(2)")?.focus();
+        feedback("rule-feedback", saveState(rule.active ? "订阅已暂停" : "订阅已启用"));
+        window.dispatchEvent(new Event("monitor-subscriptions-change"));
+      }),
+      button("查看匹配", () => window.showMonitorRuleAlerts(rule.id)),
+      remove
+    );
+    row.append(controls);
     return row;
   }
 
   function renderRules() {
     const list = get("rule-list");
-    const overview = get("overview-rule-list");
-    const active = state.rules.filter((rule) => rule.active);
-    list.replaceChildren(...state.rules.map((rule) => renderRule(rule, true)));
-    overview.replaceChildren(...active.slice(0, 3).map((rule) => renderRule(rule, false)));
+    list.replaceChildren(...state.rules.map(renderRule));
     if (state.rules.length === 0) list.append(node("p", "empty-copy", "还没有订阅。"));
-    if (active.length === 0) overview.append(node("p", "empty-copy", "当前没有启用的订阅。"));
-    if (active.length > 3) overview.append(link("查看全部 " + active.length + " 条已启用订阅", "#subscriptions"));
     const selectedRule = alertRule.value;
     alertRule.replaceChildren(new Option("全部订阅", ""));
     for (const rule of state.rules) {

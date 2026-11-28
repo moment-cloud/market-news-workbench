@@ -12,6 +12,7 @@ const { createRuntime } = require("../server/runtime.cjs");
 const { fetchNvidiaNews } = require("../server/nvidia.cjs");
 const { fetchSzseAnnouncements } = require("../server/szse.cjs");
 const { requestModel, requestSearchPlan } = require("../server/providers.cjs");
+const { digestTime } = require("../server/mail-queue.cjs");
 
 const target = [{ market: "NASDAQ", symbol: "NVDA" }];
 const scope = {
@@ -123,6 +124,102 @@ async function waitForCheck(runtime) {
   assert.fail("The scheduled scan did not finish");
 }
 
+test("paused subscriptions can query the available history without enabling collection", async (t) => {
+  const records = Array.from({ length: 26 }, (_, index) => sample("result-" + (index + 1), "2026-11-" + String(index + 1).padStart(2, "0")));
+  const runtime = createRuntime({ stateDir: scratch(t), env: {}, fetchPressReleases: async () => records });
+  t.after(runtime.close);
+  const paused = { rules: [{ ...scope.rules[0], active: false }], allowPaused: true };
+  await runtime.scanNow(paused);
+  assert.deepEqual(runtime.status().inbox.map(({ id }) => id), records.toReversed().map(({ id }) => id));
+  assert.equal(runtime.status().agent.enabled, false);
+  assert.equal(runtime.status().agent.configuredRules, 0);
+  assert.ok(runtime.status().agent.lastScan);
+  assert.equal(runtime.status().agent.lastAutomaticScan, "");
+  await assert.rejects(runtime.scanNow({ rules: paused.rules }), /请启用订阅/);
+});
+
+test("runtime streams collection state changes over a same-origin connection", async (t) => {
+  const { server, start } = createServer({ port: 0, stateDir: scratch(t), env: {} });
+  await new Promise((resolve) => start(resolve));
+  const base = "http://127.0.0.1:" + server.address().port;
+  const abort = new AbortController();
+  try {
+    assert.equal((await fetch(base + "/api/runtime/events", { headers: { Origin: "https://example.com" } })).status, 403);
+    const stream = await fetch(base + "/api/runtime/events", { signal: abort.signal });
+    assert.match(stream.headers.get("content-type"), /text\/event-stream/);
+    const reader = stream.body.getReader();
+    assert.match(Buffer.from((await reader.read()).value).toString(), /event: changed/);
+    const response = await fetch(base + "/api/agent/settings", {
+      method: "POST", headers: { "Content-Type": "application/json", Origin: base },
+      body: JSON.stringify({ enabled: false, intervalMinutes: 5 }),
+    });
+    assert.equal((await response.json()).agent.intervalMinutes, 5);
+    assert.match(Buffer.from((await reader.read()).value).toString(), /event: changed/);
+    await reader.cancel();
+  } finally {
+    abort.abort();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("email only sends a test on request and sends new background matches once across restarts", async (t) => {
+  const stateDir = scratch(t);
+  const smtp = { host: "smtp.example.com", port: 465, username: "sender@example.com", recipient: "receiver@example.com" };
+  const rules = { rules: [{ ...scope.rules[0], id: "confirmed-rule", channels: ["site", "email"], cadence: "instant" }] };
+  const messages = [];
+  let records = [sample("initial", "2026-11-22")];
+  const options = {
+    stateDir, env: {}, encrypt: () => "fixture-cipher", decrypt: () => fixtureKey,
+    fetchPressReleases: async () => records,
+    sendMail: async ({ recipient }, password, message) => {
+      assert.equal(password, fixtureKey);
+      assert.equal(recipient, smtp.recipient);
+      messages.push(message);
+    },
+  };
+  let runtime = createRuntime(options);
+  try {
+    runtime.updateAgent({ ...scope, enabled: true, intervalMinutes: 5 });
+    runtime.saveMail({ ...smtp, password: fixtureKey, subscriptions: rules });
+    assert.equal(runtime.status().mail.lastTestAt, "");
+    assert.equal(messages.length, 0);
+    await runtime.testMail();
+    assert.ok(runtime.status().mail.lastTestAt);
+    assert.match(messages[0].subject, /测试邮件/);
+    await waitForCheck(runtime);
+    assert.equal(messages.length, 1);
+    assert.equal(runtime.status().mail.pending, 0);
+    assert.doesNotMatch(JSON.stringify(runtime.status()), /fixture-cipher|test-only-model-credential/);
+    assert.doesNotMatch(fs.readFileSync(path.join(stateDir, "runtime.json"), "utf8"), /test-only-model-credential/);
+
+    runtime.close();
+    records = [sample("new-match", "2026-11-23"), ...records];
+    runtime = createRuntime(options);
+    await waitForCheck(runtime);
+    const deadline = Date.now() + 2000;
+    while (!runtime.status().mail.sent && Date.now() < deadline) await wait(25);
+    assert.equal(runtime.status().mail.sent, 1);
+    assert.equal(messages.length, 2);
+    assert.match(messages[1].text, /https:\/\/example\.com\/news\/new-match/);
+    assert.doesNotMatch(messages[1].text, /initial/);
+
+    runtime.close();
+    runtime = createRuntime(options);
+    await waitForCheck(runtime);
+    assert.equal(messages.length, 2);
+    runtime.syncRules({ rules: [] });
+    assert.equal(runtime.status().agent.enabled, false);
+    assert.equal(runtime.status().agent.configuredRules, 0);
+  } finally {
+    runtime.close();
+  }
+});
+
+test("daily email digest uses the next 20:00 Beijing time", () => {
+  assert.equal(new Date(digestTime(Date.parse("2026-11-28T11:59:59Z"))).toISOString(), "2026-11-28T12:00:00.000Z");
+  assert.equal(new Date(digestTime(Date.parse("2026-11-28T12:00:00Z"))).toISOString(), "2026-11-29T12:00:00.000Z");
+});
+
 test("the scheduler persists its interval and cursor and isolates model and source errors", async (t) => {
   const stateDir = scratch(t);
   let rows = [sample("initial", "2026-11-22")];
@@ -144,6 +241,7 @@ test("the scheduler persists its interval and cursor and isolates model and sour
     assert.equal(runtime.status().agent.intervalMinutes, 5);
     assert.equal(runtime.status().inbox[0].analysisStatus, "failed");
     const successAt = runtime.status().agent.sourceHealth.nvidia.lastSuccess;
+    assert.ok(runtime.status().agent.lastAutomaticScan);
 
     runtime.close();
     outage = true;
@@ -151,6 +249,7 @@ test("the scheduler persists its interval and cursor and isolates model and sour
     await waitForCheck(runtime);
     assert.equal(runtime.status().agent.sourceHealth.nvidia.succeeded, 0);
     assert.equal(runtime.status().agent.sourceHealth.nvidia.lastSuccess, successAt);
+    assert.match(runtime.status().agent.lastAutomaticError, /模拟来源中断/);
     assert.equal(runtime.status().inbox.length, 1);
 
     runtime.close();

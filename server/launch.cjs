@@ -20,6 +20,8 @@ async function isRunning() {
 
 async function start() {
   if (!await isRunning()) {
+    try { require.resolve("nodemailer"); }
+    catch { throw new Error("缺少运行依赖，请先在仓库目录执行 npm ci。"); }
     fs.mkdirSync(stateDir, { recursive: true });
     const log = fs.openSync(path.join(stateDir, "startup.log"), "a");
     try {

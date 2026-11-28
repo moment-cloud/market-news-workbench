@@ -42,33 +42,32 @@
         <header class="workspace-heading">
           <div>
             <h1 id="overview-heading" tabindex="-1">市场资讯监控</h1>
-            <p>订阅标的和板块，从指定来源发现重要事件。</p>
+            <p>查看每条订阅的最新消息和后台检索进度。</p>
           </div>
         </header>
-        <div class="overview-grid">
-          <article class="featured-event" aria-labelledby="featured-title">
-            <div class="feature-content">
-              <div class="feature-meta"><span id="featured-source">资讯更新</span><time id="featured-time" hidden></time></div>
-              <h2 id="featured-title">查看订阅资讯</h2>
-              <p id="featured-detail">启动工作台后，最新采集的订阅资讯会显示在这里。</p>
-              <div class="feature-actions">
-                <a class="m-button light" href="#alerts">查看资讯记录 <span aria-hidden="true">→</span></a>
-                <a href="#settings">配置模型和采集 <span aria-hidden="true">→</span></a>
-              </div>
-            </div>
-            <div class="feature-graphic" aria-hidden="true"><i></i><i></i><i></i><b></b></div>
-          </article>
-          <section class="monitor-panel overview-rules" aria-labelledby="overview-rules-heading">
-            <div class="panel-heading"><h2 id="overview-rules-heading">我的订阅</h2><a href="#subscriptions">管理 <span aria-hidden="true">→</span></a></div>
-            <div id="overview-rule-list"></div>
-            <p class="panel-footnote">启用采集后，工作台按当前订阅定时查询来源。</p>
-          </section>
-        </div>
-        <section class="runtime-strip" aria-label="运行状态">
-          <div><span>持续采集</span><strong id="overview-agent"><i class="mode-dot" aria-hidden="true"></i> 请启动本机服务</strong></div>
-          <div><span>已启用模型</span><strong id="overview-model">待配置</strong></div>
-          <div><span>采集记录</span><strong id="overview-inbox-count">—</strong></div>
-          <a href="#sources">查看来源状态 <span aria-hidden="true">→</span></a>
+        <section class="overview-status" aria-labelledby="overview-status-heading">
+          <div class="panel-heading">
+            <h2 id="overview-status-heading">后台检索</h2>
+            <a href="#settings">管理采集 <span aria-hidden="true">→</span></a>
+          </div>
+          <dl class="overview-facts">
+            <div><dt>采集状态</dt><dd id="overview-agent">请启动本机服务</dd></div>
+            <div><dt>最近定时检索</dt><dd id="overview-last-check">—</dd></div>
+            <div><dt>下次定时检索</dt><dd id="overview-next-check">—</dd><dd id="overview-countdown" class="overview-countdown"></dd></div>
+            <div><dt>已启用模型</dt><dd id="overview-model">待配置</dd></div>
+          </dl>
+          <div class="overview-sync">
+            <p id="overview-sync-state">本机服务运行后，资讯会在页面内自动更新。</p>
+            <p id="overview-last-result"></p>
+          </div>
+        </section>
+        <section class="monitor-panel overview-latest" aria-labelledby="overview-latest-heading">
+          <div class="panel-heading">
+            <h2 id="overview-latest-heading">订阅最新消息</h2>
+            <a id="overview-all-records" href="#alerts">全部资讯记录 <span aria-hidden="true">→</span></a>
+          </div>
+          <ul id="overview-latest-list" class="overview-latest-list" aria-label="各订阅最新消息"></ul>
+          <p id="overview-empty" class="empty-copy">启动本机服务后可查看各订阅的最新消息。</p>
         </section>
       </section>
 
@@ -147,7 +146,7 @@
               <select id="cadence" name="cadence"><option value="instant">命中后立即提醒</option><option value="digest">每日汇总（北京时间 20:00）</option></select>
               <div class="option-grid channel-options">
                 <label class="monitor-option"><input type="checkbox" name="channels" value="site"> 站内通知</label>
-                <label class="monitor-option"><input type="checkbox" name="channels" value="email"> 邮件预览</label>
+                <label class="monitor-option"><input type="checkbox" name="channels" value="email"> 邮件推送</label>
               </div>
             </fieldset>
             <div class="form-actions">
@@ -163,7 +162,7 @@
           <div><h1 id="alerts-heading" tabindex="-1">资讯记录</h1><p>搜索采集结果，查看原文、发布时间和订阅命中原因。</p></div>
         </header>
         <section class="monitor-panel scope-panel" aria-label="资讯筛选">
-          <label for="replay-rule">按订阅筛选资讯</label>
+          <label for="replay-rule">按订阅检索资讯</label>
           <select id="replay-rule"><option value="">全部订阅</option></select>
           <div id="replay-scope" class="replay-scope" hidden></div>
           <button id="runtime-scope-scan" class="m-button primary" type="button" hidden>立即检索该订阅</button>
@@ -181,6 +180,7 @@
               <select id="runtime-inbox-age"><option value="all">全部时间</option><option value="recent">最近 7 天</option><option value="older">更早</option></select>
             </div>
           </div>
+          <p id="runtime-inbox-count" class="field-help" role="status"></p>
           <div id="runtime-inbox" class="alert-list"></div>
         </section>
         <aside id="runtime-alerts-help" class="monitor-note">
@@ -291,6 +291,43 @@
           <p class="field-help">展示服务商实际响应中的模型 ID 与请求编号。</p>
           <div id="runtime-model-evidence-records"></div>
         </section>
+        <section id="runtime-mail" class="monitor-panel runtime-mail" aria-labelledby="runtime-mail-heading" hidden>
+          <div class="panel-heading"><h2 id="runtime-mail-heading">邮件推送</h2><span id="runtime-mail-status" class="state-chip">正在读取</span></div>
+          <p class="field-help">为勾选邮件推送的订阅发送新匹配的消息。收件邮箱用于接收通知，发件账号负责通过 SMTP 发送。</p>
+          <div class="runtime-mail-grid">
+            <form id="runtime-mail-form" class="monitor-form">
+              <label for="runtime-mail-recipient">收件邮箱</label>
+              <input id="runtime-mail-recipient" name="recipient" type="email" maxlength="254" autocomplete="email" required>
+              <label for="runtime-mail-username">发件邮箱</label>
+              <input id="runtime-mail-username" name="username" type="email" maxlength="254" autocomplete="off" required>
+              <div class="runtime-mail-server">
+                <div>
+                  <label for="runtime-mail-host">SMTP 服务器</label>
+                  <input id="runtime-mail-host" name="host" type="text" value="smtp.qq.com" maxlength="253" autocapitalize="none" spellcheck="false" required>
+                </div>
+                <div>
+                  <label for="runtime-mail-port">加密端口</label>
+                  <select id="runtime-mail-port" name="port" required>
+                    <option value="465">465 · SSL/TLS</option>
+                    <option value="587">587 · STARTTLS</option>
+                  </select>
+                </div>
+              </div>
+              <label for="runtime-mail-password">SMTP 授权码或专用密码</label>
+              <input id="runtime-mail-password" name="password" type="password" maxlength="512" autocomplete="new-password" aria-describedby="runtime-mail-password-help" required>
+              <p id="runtime-mail-password-help" class="field-help">使用 QQ 邮箱发信时，请填写开通 SMTP 服务后生成的授权码。</p>
+              <div class="form-actions">
+                <button class="m-button primary" type="submit">保存发信设置</button>
+                <button id="runtime-mail-test" class="m-button secondary" type="button" disabled>发送一封测试邮件</button>
+              </div>
+              <p id="runtime-mail-feedback" class="form-feedback" role="status"></p>
+            </form>
+            <section class="runtime-mail-delivery" aria-labelledby="runtime-mail-delivery-heading">
+              <h3 id="runtime-mail-delivery-heading">发送状态</h3>
+              <div id="runtime-mail-delivery"></div>
+            </section>
+          </div>
+        </section>
         <form class="settings-grid" id="settings-form">
           <section id="legacy-model-panel" class="monitor-panel monitor-form" aria-labelledby="model-heading">
             <div class="panel-heading"><h2 id="model-heading">本地配置草稿</h2><span class="state-chip">仅保存草稿</span></div>
@@ -318,13 +355,13 @@
             <p class="field-help">文件版可以保存配置草稿。密钥、连接测试和采集均在本机运行版使用。</p>
           </section>
           <section class="monitor-panel monitor-form" aria-labelledby="delivery-heading">
-            <div class="panel-heading"><h2 id="delivery-heading">通知渠道</h2><span class="state-chip">邮件仅预览</span></div>
-            <label for="email-recipient">预览收件地址（选填）</label>
+            <div class="panel-heading"><h2 id="delivery-heading">通知渠道</h2><span class="state-chip">需要本机服务</span></div>
+            <label for="email-recipient">收件邮箱草稿（选填）</label>
             <input type="email" id="email-recipient" name="recipient" maxlength="254" placeholder="demo@example.com">
-            <p class="field-help">地址仅保存在当前浏览器，邮件发送服务尚未接通。</p>
+            <p class="field-help">打开本机运行版可配置发件账号并测试投递。</p>
             <dl class="channel-state">
               <div><dt>站内通知</dt><dd>可查看采集记录</dd></div>
-              <div><dt>邮件</dt><dd>待接入发信服务</dd></div>
+              <div><dt>邮件</dt><dd>在本机运行版配置</dd></div>
               <div><dt>App 推送</dt><dd>规划中</dd></div>
             </dl>
           </section>

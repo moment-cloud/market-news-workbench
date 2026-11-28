@@ -22,6 +22,23 @@ function json(res, status, value) {
   res.end(JSON.stringify(value));
 }
 
+function streamRuntime(res, subscribe) {
+  res.writeHead(200, { "Content-Type": "text/event-stream; charset=utf-8", Connection: "keep-alive" });
+  const sendUpdate = () => {
+    if (!res.destroyed && !res.writableEnded && !res.writableNeedDrain) res.write("event: changed\ndata: {}\n\n");
+  };
+  const unsubscribe = subscribe(sendUpdate);
+  const heartbeat = setInterval(() => {
+    if (!res.writableNeedDrain) res.write(": keepalive\n\n");
+  }, 20_000);
+  heartbeat.unref();
+  res.once("close", () => {
+    unsubscribe();
+    clearInterval(heartbeat);
+  });
+  sendUpdate();
+}
+
 async function input(req) {
   if (req.headers["content-type"]?.split(";")[0].trim() !== "application/json") {
     throw new AppError(415, "请求必须使用 JSON。");
@@ -73,6 +90,8 @@ function createServer({ port = defaultPort, stateDir = path.join(website, ".runt
     ["/api/agent/settings", runtime.updateAgent],
     ["/api/agent/sync", runtime.syncRules],
     ["/api/agent/scan", runtime.scanNow],
+    ["/api/mail/settings", runtime.saveMail],
+    ["/api/mail/test", runtime.testMail],
   ]);
 
   const server = http.createServer(async (req, res) => {
@@ -97,6 +116,14 @@ function createServer({ port = defaultPort, stateDir = path.join(website, ".runt
       }
       if (method === "GET" && route === "/api/runtime") {
         json(res, 200, runtime.status());
+        return;
+      }
+      if (method === "GET" && route === "/api/runtime/events") {
+        if ((req.headers.origin && req.headers.origin !== origin) ||
+            (req.headers["sec-fetch-site"] && req.headers["sec-fetch-site"] !== "same-origin")) {
+          throw new AppError(403, "请从本机工作台页面查看采集状态。");
+        }
+        streamRuntime(res, runtime.subscribe);
         return;
       }
       if (method !== "POST" || !routes.has(route)) throw new AppError(404, "接口不存在。");

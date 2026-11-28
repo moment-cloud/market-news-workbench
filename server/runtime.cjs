@@ -11,9 +11,12 @@ const { fetchNvidiaNews } = require("./nvidia.cjs");
 const { runChoiceSdk, choiceError, toChoiceEvents } = require("./choice.cjs");
 const { enrichmentPrompt, parseEnrichment } = require("./enrichment.cjs");
 const { searchPlanRequest, orderedJobs } = require("./search-plan.cjs");
+const { smtpSend, validateMailSettings } = require("./mail.cjs");
+const { blankMail, createMailQueue } = require("./mail-queue.cjs");
 
 const intervals = [5, 15, 30, 60];
 const defaultInterval = 15;
+const inboxLimit = 2000;
 const supportedSymbol = /^(?:60[0135]|68[89])[0-9]{3}$/;
 const shenzhenSymbol = /^(?:00[0-3]|30[01])[0-9]{3}$/;
 const choiceCodePattern = /^(?:(?:60[0135]|688)\d{3}\.SH|(?:00[0-3]|30[01])\d{3}\.SZ)$/;
@@ -54,7 +57,7 @@ function selectedValues(values, allowed) {
   return [...new Set(values.filter((value) => allowed.includes(value)))];
 }
 
-function prepareRules(body, choiceAvailable) {
+function prepareRules(body, choiceAvailable, allowPaused = false) {
   const customTargets = Array.isArray(body.customTargets) ? body.customTargets.slice(0, 60) : [];
   const registry = securities.createRegistry(data, customTargets.filter((target) =>
     choiceCodePattern.test(target?.symbol + "." + target?.market)
@@ -63,7 +66,7 @@ function prepareRules(body, choiceAvailable) {
   const rules = [];
   const jobs = new Map();
   for (const request of picked) {
-    if (!request?.active || !Array.isArray(request.sources)) continue;
+    if (!Array.isArray(request?.sources) || (!request.active && !allowPaused)) continue;
     const possibleTargets = Array.isArray(request.targets) ? request.targets : [];
     const targets = new Set();
     const sources = new Set();
@@ -103,6 +106,8 @@ function prepareRules(body, choiceAvailable) {
       sources: [...sources],
       threshold: request.threshold === "high" ? "high" : "normal",
       topics: selectedValues(request.topics, data.topics.map((topic) => topic.id)),
+      channels: selectedValues(request.channels, ["site", "email"]),
+      cadence: request.cadence === "digest" ? "digest" : "instant",
     });
   }
   return { rules, jobs: [...jobs.values()], customTargets: registry.list().filter((target) => target.custom) };
@@ -118,6 +123,7 @@ function createRuntime({
   planSearch = requestSearchPlan,
   encrypt = protectKey,
   decrypt = unprotectKey,
+  sendMail = smtpSend,
   env = process.env,
 } = {}) {
   if (!stateDir) throw Error("Missing local state directory");
@@ -126,13 +132,14 @@ function createRuntime({
   const blankAgent = {
     enabled: false, rules: [], jobs: [], customTargets: [], lastScan: "", scannedSymbols: [],
     latestPublication: "", lastError: "", lastResult: "", cursors: {}, sourceHealth: {}, intervalMinutes: defaultInterval,
-    lastSearch: null,
+    lastSearch: null, lastAutomaticScan: "", lastAutomaticResult: "", lastAutomaticError: "",
   };
   const blankChoice = { cipher: "", sdkReady: null, allowLocalUse: false, state: "", verifiedAt: "", count: 0, lastCode: "" };
-  let state = { models: [], activeModelId: "", modelReceipts: {}, inbox: [], agent: blankAgent, choice: blankChoice };
+  let state = { models: [], activeModelId: "", modelReceipts: {}, inbox: [], agent: blankAgent, choice: blankChoice, mail: blankMail };
   if (fs.existsSync(statePath)) {
     const read = JSON.parse(fs.readFileSync(statePath, "utf8"));
-    state = { ...state, ...read, agent: { ...blankAgent, ...read.agent }, choice: { ...blankChoice, ...read.choice } };
+    state = { ...state, ...read, agent: { ...blankAgent, ...read.agent }, choice: { ...blankChoice, ...read.choice },
+      mail: { ...blankMail, ...read.mail } };
     if (!Array.isArray(read.agent?.jobs) && Array.isArray(read.agent?.symbols)) {
       state.agent.jobs = read.agent.symbols.filter((symbol) => supportedSymbol.test(symbol)).map((symbol) => ({
         key: symbol, sourceId: "sse", symbol, market: "SH", code: symbol + ".SH",
@@ -148,10 +155,17 @@ function createRuntime({
       label: "环境变量配置", testedAt: "", lastError: "" }
     : null;
   let running = false;
+  let scanMode = "";
   let closed = false;
   let timer;
   let nextScan = "";
   let choiceBusy = false;
+  const listeners = new Set();
+  const mail = createMailQueue({ current: () => state, change: changeState, decrypt, sendMail });
+
+  function notify() {
+    for (const listener of listeners) listener();
+  }
 
   function changeState(edit) {
     const next = structuredClone(state);
@@ -160,14 +174,17 @@ function createRuntime({
     fs.writeFileSync(temporary, JSON.stringify(next, null, 2), { encoding: "utf8", mode: 0o600 });
     fs.renameSync(temporary, statePath);
     state = next;
+    notify();
   }
 
   function status() {
-    const { enabled, lastScan, lastError, lastResult, scannedSymbols, latestPublication, rules, intervalMinutes, sourceHealth, lastSearch } = state.agent;
+    const { enabled, lastScan, lastError, lastResult, scannedSymbols, latestPublication, rules, intervalMinutes, sourceHealth, lastSearch,
+      lastAutomaticScan, lastAutomaticResult, lastAutomaticError } = state.agent;
     return {
       version: 1,
       source: "sse",
       commercial: { choice: choiceStatus() },
+      mail: mail.status(),
       modelProviders: Object.fromEntries(Object.entries(providers).map(([id, provider]) => [id, {
         baseUrl: provider.baseUrl, defaultModel: provider.defaultModel, models: provider.models,
       }])),
@@ -179,7 +196,8 @@ function createRuntime({
       modelReceipts: { ...state.modelReceipts },
       agent: {
         enabled, intervalMinutes, lastScan, lastError, lastResult, scannedSymbols, latestPublication, nextScan,
-        configuredRules: rules.length, running, sourceHealth, lastSearch,
+        configuredRules: rules.length, running, scanMode, sourceHealth, lastSearch,
+        lastAutomaticScan, lastAutomaticResult, lastAutomaticError,
       },
       inbox: [...state.inbox].sort(byLatestPublication),
     };
@@ -383,8 +401,10 @@ function createRuntime({
       next.agent.enabled = enabled;
       next.agent.intervalMinutes = intervalMinutes;
       if (scope) Object.assign(next.agent, scope);
+      if (scope) mail.prune(next.mail, scope.rules);
     });
     schedule(startNow);
+    mail.schedule();
   }
 
   function syncRules(body) {
@@ -398,10 +418,58 @@ function createRuntime({
     const hasNewJob = scope.jobs.some(({ key }) => !previousKeys.has(key));
     changeState((next) => {
       Object.assign(next.agent, scope);
+      mail.prune(next.mail, scope.rules);
       next.agent.intervalMinutes = intervalMinutes;
       if (!scope.rules.length) next.agent.enabled = false;
     });
     if (hasNewJob || intervalChanged || !state.agent.enabled) schedule(hasNewJob);
+    mail.schedule();
+  }
+
+  function saveMail(body) {
+    if (mail.busy()) throw new AppError(409, "正在发送邮件，请稍后保存。");
+    let settings;
+    try { settings = validateMailSettings(body); }
+    catch (error) { throw new AppError(400, error.message); }
+    const previous = state.mail;
+    const password = typeof body.password === "string" ? body.password.trim() : "";
+    if (password && (password.length > 512 || /[\r\n\0]/.test(password))) {
+      throw new AppError(400, "SMTP 密码或邮箱授权码格式不正确。");
+    }
+    const sameAccount = ["host", "port", "username"].every((key) => settings[key] === previous[key]);
+    if (!password && (!previous.cipher || !sameAccount)) {
+      throw new AppError(400, "请填写发件账号的 SMTP 密码或邮箱授权码。");
+    }
+    const scope = state.agent.enabled && body.subscriptions?.rules?.length
+      ? prepareRules(body.subscriptions, choiceStatus().available) : null;
+    if (scope) validateScope(scope);
+    let cipher = previous.cipher;
+    if (password) {
+      try { cipher = encrypt(password); }
+      catch { throw new AppError(500, "本机无法加密保存 SMTP 凭据，请检查 Windows 账户环境。"); }
+    }
+    const changed = Boolean(password) || !sameAccount || settings.recipient !== previous.recipient;
+    const hasNewJob = scope?.jobs.some((job) => !state.agent.jobs.some(({ key }) => key === job.key));
+    changeState((next) => {
+      Object.assign(next.mail, settings, { cipher });
+      if (changed) Object.assign(next.mail, { lastTestAt: "", lastError: "" });
+      if (settings.recipient !== previous.recipient) {
+        next.mail.outbox = next.mail.outbox.filter((entry) => entry.status !== "pending");
+      }
+      if (scope) {
+        Object.assign(next.agent, scope);
+        mail.prune(next.mail, scope.rules);
+      }
+    });
+    if (hasNewJob) schedule(true);
+    mail.schedule();
+  }
+
+  async function testMail() {
+    if (mail.busy()) throw new AppError(409, "正在发送邮件，请稍后测试。");
+    if (!mail.status().configured) throw new AppError(400, "请先保存发件账号、授权码和收件地址。");
+    const error = await mail.test();
+    if (error) throw new AppError(502, error);
   }
 
   async function analyzeInbox(limit, manual, matchesRule) {
@@ -471,6 +539,8 @@ function createRuntime({
     validateScope(scope);
     if (running) throw new AppError(409, "正在执行另一轮采集。");
     running = true;
+    scanMode = manual ? "manual" : "scheduled";
+    notify();
     const refreshed = new Map();
     const errors = [];
     const observations = new Map();
@@ -502,6 +572,7 @@ function createRuntime({
       const seen = new Set(state.inbox.map(({ id }) => id));
       const reconfirmed = new Set();
       const candidates = new Map();
+      const notices = new Map();
       const enabledSources = data.sources.map((source) => source.id === "choice"
         ? { ...source, selectable: choiceStatus().available } : source);
       const matchesRule = (event) => currentScope.rules.filter((rule) =>
@@ -525,6 +596,10 @@ function createRuntime({
             continue;
           }
           if (!manual && baseline?.includes(event.id)) continue;
+          if (!manual && baseline && publicSources.has(event.sourceId)) {
+            const recipients = [...(notices.get(event.id) ?? []), ...matching.filter((rule) => rule.id && rule.channels?.includes("email"))];
+            if (recipients.length) notices.set(event.id, recipients);
+          }
           firstHits += 1;
           const hits = matching.map((rule) => rule.name);
           const prior = candidates.get(event.id);
@@ -536,15 +611,14 @@ function createRuntime({
           }
         }
       }
-      const sorted = [...candidates.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
-      const rows = manual ? sorted.slice(0, 20) : sorted;
+      const rows = [...candidates.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
       const latest = [...refreshed.values()].flatMap(({ rows }) => rows.map((event) => event.timestamp))
         .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
       changeState((next) => {
         rememberReceipt(next, "search", plan.receipt);
         for (const [key, { rows: events }] of refreshed) {
           if (!currentJobs.has(key)) continue;
-          if ((!manual && !interrupted) || !next.agent.cursors[key]) {
+          if (!manual && !interrupted) {
             next.agent.cursors[key] = [...new Set([
               ...events.map((event) => event.id),
               ...(next.agent.cursors[key] ?? []),
@@ -565,8 +639,9 @@ function createRuntime({
             addedAt, publishedAt: event.displayTime, analysis: "", analysisError: "",
             analysisStatus: event.sourceId === "choice" ? "local-only" : modelReady() ? "pending" : "skipped",
           });
+          if (notices.has(event.id)) mail.enqueue(next.mail, event, notices.get(event.id), Date.parse(addedAt));
         }
-        next.inbox = next.inbox.slice(-180);
+        next.inbox = next.inbox.slice(-inboxLimit);
         for (const [sourceId, observation] of observations) {
           next.agent.sourceHealth[sourceId] = {
             ...observation, lastAttempt: addedAt,
@@ -585,37 +660,61 @@ function createRuntime({
         next.agent.lastResult = "成功读取 " + refreshed.size + " 个来源与标的组合，新增 " + rows.length + " 条命中。";
         if (!manual && firstBaseline && !interrupted) next.agent.lastResult += " 首轮每个来源与标的组合最多收录三条，后续跟踪新增。";
         if (manual && !rows.length && refreshed.size) next.agent.lastResult += " 暂无符合条件且未收录的资讯。";
+        if (!manual) Object.assign(next.agent, {
+          lastAutomaticScan: addedAt, lastAutomaticError: next.agent.lastError, lastAutomaticResult: next.agent.lastResult,
+        });
       });
+      mail.schedule();
       if (!interrupted) await analyzeInbox(3, manual, matchesRule);
     } finally {
       running = false;
+      scanMode = "";
+      notify();
     }
   }
 
-  function schedule(startNow = false) {
+  function schedule(startNow = false, lastStarted = Date.now()) {
     clearTimeout(timer);
+    timer = undefined;
     nextScan = "";
-    if (closed || !state.agent.enabled) return;
-    const wait = startNow ? 1000 : state.agent.intervalMinutes * 60_000;
+    if (closed || !state.agent.enabled) { notify(); return; }
+    const wait = startNow ? 1000 : Math.max(1000, lastStarted + state.agent.intervalMinutes * 60_000 - Date.now());
     nextScan = new Date(Date.now() + wait).toISOString();
     timer = setTimeout(async () => {
-      try { if (!running) await scan(state.agent); }
-      catch (error) {
-        changeState((next) => { next.agent.lastError = "定时采集未完成。"; });
-      } finally { schedule(); }
+      const owned = timer;
+      const started = Date.now();
+      if (running) {
+        schedule(true);
+        return;
+      }
+      try { await scan(state.agent); }
+      catch {
+        changeState((next) => {
+          next.agent.lastError = "定时采集未完成。";
+          next.agent.lastAutomaticError = next.agent.lastError;
+          next.agent.lastAutomaticScan = new Date().toISOString();
+          next.agent.lastAutomaticResult = "";
+        });
+      } finally { if (timer === owned) schedule(false, started); }
     }, wait);
     timer.unref();
+    notify();
   }
 
   function close() {
     closed = true;
     clearTimeout(timer);
+    mail.close();
+    listeners.clear();
   }
 
   if (state.agent.enabled) schedule(true);
+  mail.resume();
   return {
     status, saveModel, testModel, activateModel, inspectChoice, saveChoice, probeChoice, updateAgent, syncRules, close,
-    scanNow: (body) => scan(prepareRules(body, choiceStatus().available), true),
+    saveMail, testMail,
+    subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
+    scanNow: (body) => scan(prepareRules(body, choiceStatus().available, body.allowPaused === true && body.rules?.length === 1), true),
   };
 }
 

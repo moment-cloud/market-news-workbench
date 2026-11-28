@@ -192,12 +192,20 @@
     return reasons;
   }
 
-  function matchingEvents(data, rule) {
+  function eventMatcher(data, rule) {
     const lookup = targetLookup(data);
     const sourceIds = new Set(data.sources.filter((source) => source.selectable).map((source) => source.id));
-    return data.events.filter((event) => sourceIds.has(event.sourceId) &&
-      matchReasons(data, rule, event, lookup, eventInstruments(event, lookup), strings(event.sectors)).length > 0);
+    return (event) => sourceIds.has(event.sourceId) &&
+      matchReasons(data, rule, event, lookup, eventInstruments(event, lookup), strings(event.sectors)).length > 0;
   }
 
-  window.monitorCore = { createStore, matchingEvents };
+  function matchingEvents(data, rule) {
+    return data.events.filter(eventMatcher(data, rule));
+  }
+
+  function firstMatchingEvent(data, rule) {
+    return data.events.find(eventMatcher(data, rule)) ?? null;
+  }
+
+  window.monitorCore = { createStore, matchingEvents, firstMatchingEvent };
 })();

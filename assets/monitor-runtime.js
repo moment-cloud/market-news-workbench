@@ -6,6 +6,7 @@
   const inboxPanel = get("runtime-inbox-panel");
   const help = get("runtime-file-help");
   const form = get("runtime-model-form");
+  const mailPanel = get("runtime-mail");
   const localService = window.location.origin === "http://127.0.0.1:8742";
 
   if (help) help.hidden = localService;
@@ -16,7 +17,8 @@
     return;
   }
   if (!panel || !form) return;
-  get("legacy-model-panel").hidden = true;
+  get("settings-form").hidden = true;
+  mailPanel.hidden = false;
 
   const modelList = get("runtime-model-list");
   const modelFeedback = get("runtime-model-feedback");
@@ -30,14 +32,19 @@
   const agentStatus = get("runtime-agent-status");
   const agentFeedback = get("runtime-agent-feedback");
   const inbox = get("runtime-inbox");
+  const inboxCount = get("runtime-inbox-count");
   const inboxFilter = get("runtime-inbox-filter");
   const inboxAge = get("runtime-inbox-age");
   const scopeScan = get("runtime-scope-scan");
   const scopeFeedback = get("runtime-scope-feedback");
+  const mailForm = get("runtime-mail-form");
+  const mailFeedback = get("runtime-mail-feedback");
+  const mailTest = get("runtime-mail-test");
   const sourceLabels = new Map([
     ["sse", "上交所公告"], ["nvidia", "NVIDIA 新闻室"], ["choice", "Choice 资讯"], ["cninfo", "巨潮资讯公告"],
   ]);
   const field = (name) => form.elements.namedItem(name);
+  const mailField = (name) => mailForm.elements.namedItem(name);
   const timeFormat = new Intl.DateTimeFormat("zh-CN", {
     timeZone: "Asia/Shanghai", dateStyle: "short", timeStyle: "short",
   });
@@ -55,9 +62,18 @@
   let runtime;
   let mutating = false;
   let refreshing = false;
+  let refreshPending = false;
   let requestVersion = 0;
+  let connected = false;
+  let streamConnected = false;
+  let lastInboxRender = "";
+  let lastOverviewRender = "";
   let intervalDirty = false;
+  const ruleSyncStorageKey = "market-news-workbench:rules-sync-pending";
   let rulesSyncPending = false;
+  let ruleSyncRetryAfter = 0;
+  try { rulesSyncPending = localStorage.getItem(ruleSyncStorageKey) === "1"; } catch {}
+  let mailDirty = false;
 
   function node(tag, className = "", text = "") {
     const element = document.createElement(tag);
@@ -85,6 +101,11 @@
     return Number.isNaN(date.getTime()) ? "" : timeFormat.format(date) + " 北京时间";
   }
 
+  function publicationTimestamp(event) {
+    const time = Date.parse(event?.timestamp);
+    return Number.isFinite(time) ? time : 0;
+  }
+
   function mainOriginal(value) {
     try {
       const url = new URL(value);
@@ -105,6 +126,13 @@
     return text.trim().slice(0, 500);
   }
 
+  function persistRuleSync(pending) {
+    try {
+      if (pending) localStorage.setItem(ruleSyncStorageKey, "1");
+      else localStorage.removeItem(ruleSyncStorageKey);
+    } catch {}
+  }
+
   async function fetchRuntime(path, payload, submittedKey = "") {
     let response;
     try {
@@ -122,7 +150,8 @@
     }
     const body = await response.json().catch(() => null);
     if (!response.ok) {
-      throw new Error(redact(body?.error, submittedKey) || "本机服务返回错误（" + response.status + "）。");
+      throw Object.assign(new Error(redact(body?.error, submittedKey) || "本机服务返回错误（" + response.status + "）。"),
+        { status: response.status });
     }
     if (body?.version !== 1 || body.source !== "sse" || !Array.isArray(body.models) || !body.agent || !Array.isArray(body.inbox)) {
       throw new Error("本机服务返回了无法读取的运行状态。");
@@ -157,7 +186,7 @@
   }
 
   function renderModels() {
-    const locked = mutating || !runtime;
+    const locked = mutating || !connected;
     for (const input of form.elements) input.disabled = locked;
     if (!runtime) return;
     form.hidden = !runtime.browserKeyStorage;
@@ -243,12 +272,12 @@
 
   function renderAgent() {
     const state = runtime?.agent;
-    const locked = mutating || !state || state.running;
+    const locked = mutating || !connected || state?.running;
     const activeModel = runtime?.models.find((model) => model.id === runtime.activeModelId);
     const testedModel = activeModel?.hasKey && activeModel.testedAt;
-    agentToggle.disabled = mutating || !state;
+    agentToggle.disabled = mutating || !connected;
     scanNow.disabled = locked;
-    interval.disabled = mutating || !state;
+    interval.disabled = mutating || !connected;
     if (agentSync) agentSync.disabled = locked || !state?.enabled;
     if (!state) return;
     if (!intervalDirty) interval.value = String(state.intervalMinutes);
@@ -277,6 +306,55 @@
     }
   }
 
+  function renderMail() {
+    const state = runtime?.mail;
+    const available = Boolean(runtime?.browserKeyStorage && state);
+    const status = get("runtime-mail-status");
+    status.textContent = !runtime ? "正在读取" : !available ? "本机不可配置" : state.configured ? "发信设置已保存" : "尚未配置发件账号";
+    status.classList.toggle("enabled", available && state.configured);
+    const locked = mutating || !connected || !available;
+    for (const input of mailForm.elements) input.disabled = locked;
+    mailTest.disabled = locked || !state.configured || mailDirty;
+
+    if (state && !mailDirty) {
+      mailField("host").value = state.host || "smtp.qq.com";
+      mailField("port").value = String(state.port || 465);
+      mailField("username").value = state.username || "";
+      mailField("recipient").value = state.recipient || window.getMonitorMailRecipient?.() || "";
+    }
+    const credentialsChanged = mailField("host").value.trim().toLowerCase() !== (state?.host || "smtp.qq.com") ||
+      Number(mailField("port").value) !== (state?.port || 465) ||
+      mailField("username").value.trim().toLowerCase() !== (state?.username ?? "").toLowerCase();
+    mailField("password").required = !state?.hasPassword || credentialsChanged;
+    get("runtime-mail-password-help").textContent = "使用 QQ 邮箱发信时，请填写开通 SMTP 服务后生成的授权码。" +
+      (mailField("password").required ? "" : "沿用现有发件设置时，可留空保留已保存的凭据。");
+
+    const delivery = get("runtime-mail-delivery");
+    if (!available) {
+      const message = !runtime ? "正在读取邮件发送状态。" :
+        "请在 Windows 本机运行版配置发件账号，凭据由当前 Windows 账户加密保存。";
+      delivery.replaceChildren(node("p", "empty-copy", message));
+      return;
+    }
+    const facts = node("dl", "runtime-facts");
+    facts.append(
+      statusEntry("最近成功测试", displayTime(state.lastTestAt) || "尚无"),
+      statusEntry("最近成功发送", displayTime(state.lastSentAt) || "尚无"),
+      statusEntry("待处理通知", state.pending ?? 0),
+      statusEntry("发送失败的通知", state.failed ?? 0),
+      statusEntry("邮件服务器已接受的通知", state.sent ?? 0)
+    );
+    delivery.replaceChildren(facts);
+    if (state.lastError) delivery.append(node("p", "runtime-error", redact(state.lastError)));
+    if (!state.configured) delivery.append(node("p", "empty-copy", "请保存发信设置并发送测试邮件，确认能在收件邮箱收到。"));
+    else if (mailDirty) delivery.append(node("p", "empty-copy", "保存修改后可测试投递。"));
+  }
+
+  function resetInboxFilters() {
+    inboxFilter.value = "";
+    inboxAge.value = "all";
+  }
+
   function renderInbox() {
     if (!inbox || !runtime) return;
     const terms = inboxFilter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -287,7 +365,8 @@
     const cutoff = Date.now() - 7 * 24 * 60 * 60 * 1000;
     if (scopeScan) {
       scopeScan.hidden = false;
-      scopeScan.disabled = mutating || runtime.agent.running || !scope?.rule?.active;
+      scopeScan.disabled = !connected || mutating || runtime.agent.running || !scope?.rule;
+      scopeScan.textContent = scope?.rule && !scope.rule.active ? "单次检索该订阅" : "立即检索该订阅";
     }
     const visible = records.filter(({ event }) => {
       if (scope?.rule && !matches.has(event.id)) return false;
@@ -299,11 +378,15 @@
         ...(event.securities ?? []).flatMap(({ market, symbol }) => [symbol, symbol + "." + market, market + ":" + symbol]),
       ].join(" ").toLowerCase();
       return terms.every((term) => text.includes(term));
-    });
+    }).sort((left, right) => publicationTimestamp(right.event) - publicationTimestamp(left.event));
+    const signature = JSON.stringify([scope?.rule?.id, scope?.rule?.name, terms, age, visible]);
+    if (signature === lastInboxRender) return;
+    lastInboxRender = signature;
+    inboxCount.textContent = "共 " + visible.length + " 条" + (scope?.rule ? "匹配资讯" : "联网资讯") + " · 按发布时间从新到旧";
     const cards = visible.map((item) => {
       const event = item.event ?? {};
       const article = node("article", "monitor-panel alert-card");
-      const published = event.displayTime || displayTime(item.publishedAt);
+      const published = event.displayTime || displayTime(event.timestamp || item.publishedAt);
       const headline = node("div", "alert-top");
       const securities = Array.isArray(event.securities) ? event.securities
         .filter((security) => security?.market && security?.symbol)
@@ -345,7 +428,9 @@
       }
       return article;
     });
+    const selectedOriginal = inbox.contains(document.activeElement) ? document.activeElement.href : "";
     inbox.replaceChildren(...cards);
+    if (selectedOriginal) Array.from(inbox.querySelectorAll("a")).find((link) => link.href === selectedOriginal)?.focus({ preventScroll: true });
     if (!cards.length) {
       const message = terms.length || age !== "all" ? "没有符合搜索条件的联网资讯。" :
         scope?.rule ? "该订阅暂无匹配的联网资讯。可检查上方选中的订阅。" :
@@ -373,40 +458,113 @@
     }
   }
 
+  function renderCountdown() {
+    const state = runtime?.agent;
+    const next = Date.parse(state?.nextScan);
+    let label = "";
+    if (connected && state?.enabled && (!state.running || state.scanMode === "manual") && Number.isFinite(next)) {
+      const seconds = Math.max(0, Math.ceil((next - Date.now()) / 1000));
+      label = seconds > 0 ? "约 " + Math.floor(seconds / 60) + " 分 " + String(seconds % 60).padStart(2, "0") + " 秒后" : "等待后台开始检索";
+    }
+    const countdown = get("overview-countdown");
+    if (countdown.textContent !== label) countdown.textContent = label;
+  }
+
+  function renderOverviewStatus() {
+    const state = runtime?.agent;
+    const runningLabel = state?.scanMode === "manual" ? "正在单次检索" :
+      state?.scanMode === "scheduled" ? "正在定时检索" : "正在检索";
+    get("overview-agent").textContent = !connected ? (runtime ? "本机服务暂不可达" : "正在连接本机服务") :
+      state.running ? runningLabel : state.enabled ? "每 " + state.intervalMinutes + " 分钟检索" : "定时检索已停止";
+    get("overview-last-check").textContent = displayTime(state?.lastAutomaticScan) || "尚无记录";
+    get("overview-next-check").textContent = !connected ? "—" : !state.enabled ? "未安排" :
+      state.running && state.scanMode !== "manual" ? "本轮完成后安排" : displayTime(state.nextScan) || "等待后台调度";
+    get("overview-sync-state").textContent = !connected ? "等待本机服务响应" :
+      streamConnected ? "资讯自动更新已连接" : "通过定时同步自动更新资讯";
+    get("overview-last-result").textContent = [redact(state?.lastAutomaticResult),
+      state?.lastAutomaticError ? "最近定时检索出现异常 · " + redact(state.lastAutomaticError) : ""].filter(Boolean).join(" ");
+    renderCountdown();
+  }
+
   function renderOverview() {
-    const featured = runtime.inbox[0];
-    get("overview-inbox-count").textContent = runtime.inbox.length + " 条可查看";
-    if (!featured) return;
-    const { event } = featured;
-    get("featured-source").textContent = sourceLabels.get(event.sourceId) ?? "联网资讯";
-    get("featured-title").textContent = event.title;
-    get("featured-detail").textContent = featured.hits?.length ? "命中订阅 · " + featured.hits.join("、") : "";
-    const time = get("featured-time");
-    time.textContent = event.displayTime;
-    time.dateTime = event.timestamp;
-    time.hidden = !event.displayTime;
+    renderOverviewStatus();
+    if (!runtime) return;
+    const events = runtime.inbox.map((item) => item?.event).filter(Boolean);
+    const latest = window.getMonitorLatestBySubscription?.(events) ?? [];
+    const signature = JSON.stringify(latest.map(({ rule, event }) => [rule.id, rule.name, rule.active,
+      event?.id, event?.title, event?.sourceId, event?.timestamp, event?.displayTime]));
+    if (signature === lastOverviewRender) return;
+    lastOverviewRender = signature;
+
+    const list = get("overview-latest-list");
+    const focusedRule = list.contains(document.activeElement) ? document.activeElement.dataset.ruleId : "";
+    const rows = latest.map(({ rule, event }) => {
+      const row = node("li", "overview-latest-row");
+      const content = node("div");
+      const details = node("div", "overview-latest-details");
+      details.append(node("span", "state-chip", rule.name));
+      if (!rule.active) details.append(node("span", "", "已暂停"));
+      content.append(details);
+
+      if (event) {
+        const published = event.displayTime || displayTime(event.timestamp);
+        const time = node("time", "", published);
+        if (event.timestamp) time.dateTime = event.timestamp;
+        details.append(node("span", "", sourceLabels.get(event.sourceId) ?? "联网资讯"));
+        if (published) details.append(time);
+        content.append(node("h3", "", event.title || "来源记录"));
+      } else {
+        content.append(node("p", "empty-copy", "暂无匹配消息"));
+      }
+      const link = node("a", "", "查看订阅资讯 →");
+      link.href = "#alerts";
+      link.dataset.ruleId = rule.id;
+      link.setAttribute("aria-label", "查看「" + rule.name + "」的资讯");
+      link.addEventListener("click", (event) => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        resetInboxFilters();
+        window.showMonitorRuleAlerts(rule.id);
+      });
+      row.append(content, link);
+      if (rule.id === focusedRule) link.dataset.restoreFocus = "true";
+      return row;
+    });
+    list.replaceChildren(...rows);
+    const link = list.querySelector('[data-restore-focus="true"]');
+    if (link) {
+      delete link.dataset.restoreFocus;
+      link.focus({ preventScroll: true });
+    }
+    const empty = get("overview-empty");
+    empty.textContent = "还没有订阅。请前往「我的订阅」添加要关注的标的或板块。";
+    empty.hidden = latest.length > 0;
   }
 
   function render() {
     renderModels();
     renderModelEvidence();
     renderAgent();
+    renderMail();
     renderInbox();
+    renderOverview();
     if (runtime) {
       window.renderMonitorChoiceAccess?.(runtime.commercial?.choice);
       renderSourceHealth();
-      renderOverview();
       const active = runtime.models.find((model) => model.id === runtime.activeModelId);
       get("workspace-mode").textContent = "本机运行版";
-      get("overview-agent").textContent = runtime.agent.enabled ? "持续采集已开启" : "可按需检查";
       get("overview-model").textContent = active ? active.provider + " · " + active.model : "待测试并启用";
     }
   }
 
   async function refresh() {
-    if (mutating || refreshing) return;
+    if (refreshing) {
+      refreshPending = true;
+      return;
+    }
     refreshing = true;
-    const version = ++requestVersion;
+    refreshPending = false;
+    const version = requestVersion;
     try {
       const next = await fetchRuntime("/api/runtime");
       if (version !== requestVersion) return;
@@ -415,21 +573,25 @@
         delete modelFeedback.dataset.connection;
       }
       // Keep the current controls and keyboard focus when a poll returns unchanged data.
-      if (JSON.stringify(runtime) !== JSON.stringify(next)) {
+      if (!connected || JSON.stringify(runtime) !== JSON.stringify(next)) {
         runtime = next;
+        connected = true;
         render();
       }
     } catch (error) {
       if (version !== requestVersion) return;
+      connected = false;
       modelFeedback.dataset.connection = "failed";
       feedback(modelFeedback, error.message, true);
+      render();
     } finally {
       refreshing = false;
       processPendingRuleSync();
+      if (refreshPending) refresh();
     }
   }
 
-  async function mutate(path, payload, message, waiting, success, afterSuccess, submittedKey = "") {
+  async function mutate(path, payload, message, waiting, success, afterSuccess, submittedKey = "", afterFailure) {
     if (mutating || !runtime) return;
     mutating = true;
     requestVersion++;
@@ -437,10 +599,12 @@
     render();
     try {
       runtime = await fetchRuntime(path, payload, submittedKey);
+      connected = true;
+      requestVersion++;
       afterSuccess?.();
       feedback(message, typeof success === "function" ? success(runtime) : success);
     } catch (error) {
-      feedback(message, error.message, true);
+      feedback(message, afterFailure?.(error) || error.message, true);
     } finally {
       mutating = false;
       render();
@@ -449,21 +613,36 @@
   }
 
   function processPendingRuleSync() {
-    if (!rulesSyncPending || mutating || !runtime) return;
-    rulesSyncPending = false;
-    if (!runtime.agent.enabled) return;
+    if (!rulesSyncPending || mutating || !connected || Date.now() < ruleSyncRetryAfter) return;
+    if (!runtime.agent.enabled) {
+      rulesSyncPending = false;
+      persistRuleSync(false);
+      return;
+    }
     const snapshot = window.getMonitorSubscriptions?.();
     const message = get("rule-feedback");
     if (!snapshot || !message) return;
+    rulesSyncPending = false;
     mutate("/api/agent/sync", snapshot, message, "订阅已保存，正在同步给后台…", (state) => state.agent.enabled
-      ? "订阅已保存并同步给后台。" : "订阅已保存。当前没有可采集的启用订阅，已停止后台采集。");
+      ? "订阅已保存并同步给后台。" : "订阅已保存。当前没有可采集的启用订阅，已停止后台采集。", () => {
+      if (!rulesSyncPending) persistRuleSync(false);
+    }, "", (error) => {
+      if (error.status >= 400 && error.status < 500 && error.status !== 409) {
+        if (!rulesSyncPending) persistRuleSync(false);
+        return "订阅已保存，后台同步失败。" + error.message;
+      }
+      rulesSyncPending = true;
+      ruleSyncRetryAfter = Date.now() + 15_000;
+      return "订阅已保存，后台暂未同步。工作台会重试。";
+    });
   }
 
   function scanSelectedRule() {
     const rule = window.getMonitorAlertScope?.([]).rule;
     const customTargets = window.getMonitorSubscriptions?.().customTargets;
-    if (!rule?.active || !Array.isArray(customTargets)) return;
-    mutate("/api/agent/scan", { rules: [rule], customTargets }, scopeFeedback, "正在检查「" + rule.name + "」…", ({ agent }) => {
+    if (!rule || !Array.isArray(customTargets)) return;
+    resetInboxFilters();
+    mutate("/api/agent/scan", { rules: [rule], customTargets, allowPaused: true }, scopeFeedback, "正在检查「" + rule.name + "」…", ({ agent }) => {
       const current = window.getMonitorAlertScope?.([]).rule;
       if (current?.id !== rule.id) return "";
       return [searchStatus(agent.lastSearch), agent.lastResult, agent.lastError].filter(Boolean).join(" · ");
@@ -508,13 +687,40 @@
   interval.addEventListener("change", () => { intervalDirty = true; });
   inboxFilter.addEventListener("input", renderInbox);
   inboxAge?.addEventListener("change", renderInbox);
+  get("overview-all-records").addEventListener("click", (event) => {
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    resetInboxFilters();
+    const select = get("replay-rule");
+    select.value = "";
+    select.dispatchEvent(new Event("change"));
+  });
+  mailForm.addEventListener("input", () => {
+    mailDirty = true;
+    feedback(mailFeedback, "");
+    renderMail();
+  });
+  mailForm.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const { host, port, username, recipient, password } = Object.fromEntries(new FormData(mailForm));
+    const subscriptions = window.getMonitorSubscriptions?.();
+    const payload = { host: host.trim().toLowerCase(), port: Number(port), username: username.trim(),
+      recipient: recipient.trim(), password, ...(subscriptions ? { subscriptions } : {}) };
+    mailField("password").value = "";
+    mutate("/api/mail/settings", payload, mailFeedback, "正在保存发信设置…", "发信设置已保存，可发送一封测试邮件。",
+      () => { mailDirty = false; }, password);
+  });
+  mailTest.addEventListener("click", () => mutate("/api/mail/test", {}, mailFeedback, "正在向已保存的收件邮箱发送一封测试邮件…",
+    "邮件服务器已接受测试邮件，请检查收件箱和垃圾邮件文件夹。"));
   if (scopeScan && scopeFeedback) scopeScan.addEventListener("click", scanSelectedRule);
   window.addEventListener("monitor-alert-scope-change", () => {
     if (scopeFeedback) feedback(scopeFeedback, "");
     renderInbox();
   });
   window.addEventListener("monitor-subscriptions-change", () => {
+    renderOverview();
     rulesSyncPending = true;
+    ruleSyncRetryAfter = 0;
+    persistRuleSync(true);
     processPendingRuleSync();
   });
 
@@ -522,6 +728,20 @@
   render();
   feedback(modelFeedback, "正在连接本机服务…");
   refresh();
+  if (typeof EventSource === "function") {
+    const events = new EventSource("/api/runtime/events");
+    events.addEventListener("open", () => {
+      streamConnected = true;
+      renderOverviewStatus();
+      refresh();
+    });
+    events.addEventListener("changed", () => refresh());
+    events.addEventListener("error", () => {
+      streamConnected = false;
+      renderOverviewStatus();
+    });
+  }
+  window.setInterval(renderCountdown, 1000);
   window.setInterval(() => {
     if (!document.hidden) refresh();
   }, 15000);
