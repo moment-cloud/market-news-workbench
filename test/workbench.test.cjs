@@ -25,6 +25,13 @@ const sample = (id, date) => ({
   securities: target, sectors: [], targets: [], topic: "operations", importance: "normal",
   timestamp: date + "T14:00:00.000Z", displayTime: date, url: "https://example.com/news/" + id,
 });
+const policy = (id, sourceId, sectors, date) => ({
+  ...sample(id, date), sourceId, title: "测试政策 " + id, securities: [], sectors,
+  topic: sourceId === "gov-policy" ? "market" : "industry", importance: "high",
+});
+const policyRule = (id, sourceId, sectorId) => ({
+  id, name: id, active: true, sources: [sourceId], targets: [sectorId], threshold: "high",
+});
 
 function scratch(t) {
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "news-workbench-"));
@@ -197,6 +204,72 @@ test("runtime streams collection state changes over a same-origin connection", a
   } finally {
     abort.abort();
     await new Promise((resolve) => server.close(resolve));
+  }
+});
+
+test("policy jobs deduplicate source fetches and match only the selected policy sectors", async (t) => {
+  const stateDir = scratch(t);
+  const touched = [];
+  const provincial = policy("province", "gd-policy", ["semiconductors", "ai-chips"], "2026-11-26");
+  const council = policy("council", "gov-policy", ["a-share-market"], "2026-11-27");
+  const runtime = createRuntime({
+    stateDir, env: {}, fetchPolicies: async (id) => {
+      touched.push(id);
+      return id === "gd-policy"
+        ? { events: [provincial, policy("other", id, ["nonferrous"], "2026-11-28")], warning: "一条政策详情暂时不可读" }
+        : { events: [council], warning: "" };
+    },
+  });
+  t.after(runtime.close);
+  await assert.rejects(runtime.scanNow({ rules: [policyRule("仅个股", "gd-policy", "stock:SH:603986")] }), /覆盖该标的或板块/);
+  const rules = [
+    policyRule("半导体", "gd-policy", "semiconductors"),
+    policyRule("AI 芯片", "gd-policy", "ai-chips"),
+    policyRule("A 股市场", "gov-policy", "a-share-market"),
+  ];
+  await runtime.scanNow({ rules });
+  assert.deepEqual(touched, ["gd-policy", "gov-policy"]);
+  const status = runtime.status();
+  assert.equal(status.agent.lastSearch.status, "source-only");
+  assert.deepEqual(status.inbox.map(({ id, hits }) => [id, hits]), [["council", ["A 股市场"]], ["province", ["半导体", "AI 芯片"]]]);
+  assert.equal(status.agent.sourceHealth["gd-policy"].records, 1);
+  assert.match(status.agent.sourceHealth["gd-policy"].error, /暂时不可读/);
+  assert.deepEqual(status.inbox[0].event.securities, []);
+});
+
+test("a new policy in a scheduled scan can notify once across restarts", async (t) => {
+  const stateDir = scratch(t);
+  const source = "gov-policy";
+  const makeEvent = (id, date) => policy(id, source, ["a-share-market"], date);
+  let records = [makeEvent("existing", "2026-11-26")];
+  const delivered = [];
+  const options = {
+    stateDir, env: {}, fetchPolicies: async () => ({ events: records, warning: "" }),
+    encrypt: () => "fixture-cipher", decrypt: () => fixtureKey,
+    sendMail: async (_, __, message) => { delivered.push(message); },
+  };
+  let runtime = createRuntime(options);
+  try {
+    runtime.saveMail({ host: "smtp.example.com", port: 465, username: "sender@example.com", recipient: "reader@example.com", password: fixtureKey });
+    runtime.updateAgent({ enabled: true, intervalMinutes: 5,
+      rules: [{ ...policyRule("A 股市场", source, "a-share-market"), channels: ["email"], cadence: "instant" }] });
+    await waitForCheck(runtime);
+    assert.equal(delivered.length, 0);
+    runtime.close();
+    records = [makeEvent("market-update", "2026-11-27"), ...records];
+    runtime = createRuntime(options);
+    await waitForCheck(runtime);
+    const deadline = Date.now() + 2000;
+    while (!delivered.length && Date.now() < deadline) await wait(25);
+    assert.equal(delivered.length, 1);
+    assert.match(delivered[0].text, /market-update/);
+    assert.doesNotMatch(delivered[0].text, /existing/);
+    runtime.close();
+    runtime = createRuntime(options);
+    await waitForCheck(runtime);
+    assert.equal(delivered.length, 1);
+  } finally {
+    runtime.close();
   }
 });
 

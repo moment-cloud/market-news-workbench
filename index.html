@@ -92,7 +92,7 @@
                 <div class="target-tabs" role="group" aria-label="标的类型">
                   <button type="button" data-target-kind="stock" aria-pressed="true">个股</button>
                   <button type="button" data-target-kind="other" aria-pressed="false">期货与现货</button>
-                  <button type="button" data-target-kind="sector" aria-pressed="false">板块</button>
+                  <button type="button" data-target-kind="sector" aria-pressed="false">板块与市场</button>
                 </div>
                 <div class="target-search">
                   <div><label for="target-search">股票代码或名称</label>
@@ -130,7 +130,7 @@
             </fieldset>
             <fieldset>
               <legend>信息来源</legend>
-              <p class="field-help">联网采集使用已接通的来源。<a href="#sources">查看来源状态与授权</a></p>
+              <p class="field-help">跟踪政策时，在「板块与市场」选半导体与集成电路或 A 股市场，再勾选广东省政务服务和数据管理局或中国政府网。<a href="#sources">查看来源范围与授权</a></p>
               <div id="source-options" class="option-grid"></div>
             </fieldset>
             <fieldset>
@@ -173,7 +173,7 @@
           <div class="monitor-panel live-filters">
             <div class="monitor-form">
               <label for="runtime-inbox-filter">搜索联网资讯</label>
-              <input id="runtime-inbox-filter" type="search" placeholder="标题、股票代码或来源" maxlength="100">
+              <input id="runtime-inbox-filter" type="search" placeholder="标题、板块、股票代码或来源" maxlength="100">
             </div>
             <div class="monitor-form">
               <label for="runtime-inbox-age">发布时间</label>
@@ -194,7 +194,7 @@
         </header>
         <aside class="monitor-note">
           <strong>公开资讯采集</strong>
-          <p>本机服务可查询巨潮资讯深市公告、上交所公告和 NVIDIA 新闻室 RSS。来源卡片会报告最近的检索结果。</p>
+          <p>本机服务可查询巨潮资讯深市公告、上交所公告、NVIDIA 新闻室 RSS，以及广东省政务服务和数据管理局和中国政府网的公开政策。来源卡片会报告最近的检索结果。</p>
           <p>股吧帖子需单独申请数据接口或授权供数。<a id="runtime-source-help-link" href="http://127.0.0.1:8742/#sources">打开本机运行版的来源设置</a></p>
         </aside>
         <section id="choice-access" class="monitor-panel source-access" aria-labelledby="choice-access-title" hidden>

@@ -1,6 +1,6 @@
 # 金融资讯监控工作台
 
-订阅感兴趣的股票，由后台定时检索公开资讯。配置外部大模型后，采集 Agent 调用检索工具，从已选来源获取订阅证券的真实记录，再生成摘要和原文核对点。工作台按证券代码、来源和订阅条件筛选，保留发布时间、采集时间及原文链接。
+订阅感兴趣的股票、产业政策或市场政策，由后台定时检索公开资讯。配置外部大模型后，采集 Agent 调用检索工具，从已选来源获取记录，再生成摘要和原文核对点。工作台按订阅标的、来源和条件筛选，保留发布时间、采集时间及原文链接。
 
 ## 从 GitHub 到本机
 
@@ -32,11 +32,17 @@ npm run demo
 3. 打开「资讯记录」，在「按订阅检索资讯」选择刚创建的订阅，点「立即检索该订阅」。检查结果中的证券代码、来源、发布时间和订阅命中信息，再点「打开来源原文」核对公告。可以用标题、代码或来源搜索，也可按发布时间过滤。
 4. 回到「监控台」，查看这条订阅的最新消息。需要管理规则时，在「我的订阅」编辑、暂停或删除。暂停后的规则仍可在「资讯记录」执行单次检索，已收录的记录仍可从全部资讯查询。
 
+### 单独订阅产业或市场政策
+
+1. 在「我的订阅 → 新建订阅 → 板块与市场」选「半导体与集成电路」或「AI 芯片」，并勾选「广东省政务服务和数据管理局」。跟踪资本市场政策时，另建一条订阅，选择「A 股市场」和「中国政府网」。
+2. 这类订阅按政策主题匹配，单独保存即可。个股公告与公司新闻继续用股票代码和对应来源订阅。首次试查时可以将事件类型留空，提醒范围选「全部匹配事件」。
+3. 在「资讯记录」选择相应订阅，点击「立即检索该订阅」，检查来源、匹配主题和原文。需要持续跟踪时，开启后台采集，并按需勾选「邮件推送」。
+
 ### 开启定时采集
 
 在「模型与通知 → 资讯采集 Agent」选择 5、15、30 或 60 分钟，点击「开启持续采集」。默认间隔为 15 分钟。修改间隔后，点击「同步订阅和间隔」。监控台显示最近检索、下一次检查和新增条数，页面会随采集进度和资讯更新。
 
-每个新来源与标的的组合首次自动检查最多收录三条，后续检查跟踪新增。页面关闭后，只要本机服务和电脑保持运行，采集仍会继续。电脑休眠、关机或服务退出时，采集暂停。
+每个个股与来源组合，以及每个政策来源，首次自动检查最多收录三条命中记录，后续检查跟踪新增。页面关闭后，只要本机服务和电脑保持运行，采集仍会继续。电脑休眠、关机或服务退出时，采集暂停。
 
 ### 遇到问题时
 
@@ -44,8 +50,8 @@ npm run demo
 | --- | --- |
 | PowerShell 提示禁止运行 `npm.ps1` | 在 PowerShell 中使用 `npm.cmd ci`、`npm.cmd run demo` 或 `npm.cmd start`。 |
 | 浏览器打不开工作台 | 确认 `npm ci` 执行成功、启动终端仍在运行并使用终端打印的完整地址。 |
-| 找不到资讯或检索报错 | 核对证券交易所与来源的组合，暂时清空事件类型和发布时间筛选，再在「来源状态」查看最后一次检索的结果。 |
-| 页面显示新增 0 条 | 查看「来源状态」及近期记录。来源可能已检索成功，本次没有新的匹配公告。 |
+| 找不到资讯或检索报错 | 核对股票或政策主题与来源的组合，暂时清空事件类型和发布时间筛选，再在「来源状态」查看最后一次检索的结果。 |
+| 页面显示新增 0 条 | 查看「来源状态」及近期记录。来源可能已检索成功，本次没有新的匹配资讯。 |
 
 研究计划、阶段任务和验收标准见 [GitHub 路线图](https://github.com/moment-cloud/market-news-workbench/issues/1)。
 
@@ -53,13 +59,13 @@ npm run demo
 
 在 Windows 本机打开「模型与通知」，填写 SMTP 服务器、发件邮箱、发件授权码和收件邮箱。使用 QQ 邮箱发信时，可在 QQ 邮箱设置中启用 SMTP 并生成授权码，服务器填写 `smtp.qq.com`，端口选 `465`。点击「保存发信设置」和「发送一封测试邮件」，再到收件邮箱确认实际到件。 [QQ 邮箱授权说明](https://hiflow.tencent.com/document/applications/qq-mail/)
 
-在「我的订阅」为所需规则勾选邮件通知。即时报送在每轮自动采集发现新匹配后投递，日汇总在北京时间 20:00 投递。首轮建档、手动检索历史和无新增的检查不触发邮件。当前发信覆盖可公开分发的来源，邮件附标题、发布时间、命中订阅和原文链接。Choice 资料留在本机。
+在「我的订阅」为所需规则勾选「邮件推送」。首轮自动检查用于建档，之后只有后台采集新发现并入库的匹配资讯才会进入邮件队列。选择「命中后立即提醒」时，在发现新匹配的当轮投递。选择「每日汇总」时，于北京时间 20:00 投递。手动检索及手动补录的历史记录不触发邮件，已有记录也不补发。邮件附标题、发布时间、命中订阅和原文链接。Choice 资料留在本机。
 
 通知页显示待处理、SMTP 已接受和失败的资讯条数。凭据由 Windows DPAPI 按当前账户加密保存。SMTP 的接收确认表示服务器接受了邮件，实际到件以收件箱为准。
 
 ## 接入外部模型
 
-模型配置与来源权限分别管理。启用模型后，后台只接受模型调用 `search_public_disclosures` 时返回的已订阅来源与证券组合。后台访问官方来源并核对证券代码和原文，保留记录注明实际使用的检索模型。
+模型配置与来源权限分别管理。启用模型后，后台只接受模型调用 `search_public_disclosures` 时返回的订阅任务。后台从相应来源取得记录，核对证券代码或按已支持的政策主题匹配，记录实际使用的检索模型。
 
 - **Windows 页面配置**。在「模型与通知」选择 OpenAI 或智谱，从下拉列表选择本人账号可用的模型，填写 API Key，依次点「保存新模型」「测试连接（消耗 API 额度）」「启用此模型」。密钥由 Windows DPAPI 按当前 Windows 用户加密保存。
 - **进程环境配置**。在运行 `npm start` 前设置 `NEWS_AGENT_MODEL_PROVIDER`（`openai` 或 `zhipu`）、`NEWS_AGENT_MODEL_ID`、`NEWS_AGENT_MODEL_API_KEY`。三个值齐备时，环境配置可作为默认分析模型，适用于 Linux、macOS 和外部部署的进程管理器。独立体验从空白模型配置启动。
@@ -75,17 +81,26 @@ npm run demo
 | [上海证券交易所](https://www.sse.com.cn/) | 支持范围内的沪市 A 股公开公告 | 读取按证券组织的公开公告列表，保留公告 PDF 原文链接 |
 | [巨潮资讯公开公告](https://www.cninfo.com.cn/new/commonUrl?url=disclosure%2Flist%2Fnotice) | 支持范围内的深市 A 股近 90 天公开公告 | 核对公告所属证券代码，保留官方 PDF 链接 |
 | [NVIDIA 新闻室](https://investor.nvidia.com/investor-resources/rss/default.aspx) | 该发布方的公司官方新闻稿 | 读取官方 RSS，保留新闻稿原文链接 |
+| [广东省政务服务和数据管理局通知公告](https://zfsg.gd.gov.cn/zwgk/gggs/index.html) | 半导体与集成电路、AI 芯片政策主题 | `gd-policy` 读取局方公开通知和政策，保留原文链接 |
+| [中国政府网要闻](https://www.gov.cn/yaowen/liebiao/) | A 股市场政策主题 | `gov-policy` 读取公开要闻中的国务院会议及相关政策，保留原文链接 |
 | [东方财富 Choice](https://quantapi.eastmoney.com/Upload/EMQuantAPI_Python.html) | 已验证权限的个股资讯 | 可选。需官方 Python SDK 和资讯账号权限，元数据留在本机 |
-| Wind、东方财富股吧等候选来源 | 具体接入状态见「来源状态」 | 持续采集取决于相应的数据接口及授权 |
 
 公开采集依赖上游网页及 RSS 的更新频率与可用性，断线后的覆盖范围取决于上游仍可读取的记录。运行版保留最近入库的 2,000 条资讯。App 推送仍在规划中。
+
+### 授权来源与候选入口
+
+- **Choice**。申请量化接口试用时确认包含 `CFN/companynews`，再安装官方 SDK，使用获授权的 API Key 在本机「来源状态」验证。试用和权限可向客户经理或 **400-620-1818** 咨询。 [申请试用](https://quantapi.eastmoney.com/vuepage/#/tryuse?from=web) · [权限开通](https://quantapi.eastmoney.com/AIGuide/PromotionPage?from=web) · [SDK 下载](https://quantapi.eastmoney.com/Download?from=web)
+- **Wind**。通过 Client API 页面申请试用。持续运行的后台服务可向 Wind 咨询 Server API 的个股新闻舆情权限。 [Client API 试用](https://www.wind.com.cn/portal/zh/ClientApi/index.html) · [Server API](https://www.wind.com.cn/portal/zh/WDS/sapi.html)
+- **金十数据**。官方 MCP 登录后可在「管理 Token」中激活凭证。后台采集、缓存和站外投递所需的许可需向金十确认。 [MCP 开通](https://mcp.jin10.com/app/) · [接入指南](https://mcp.jin10.com/app/doc.html) · [商务联系](https://www.jin10.com/about/index.html)
+- **财联社**。公开电报可浏览，机构供数可联系 `cls_tob@cls.cn`，内容授权可联系 `copyright@cls.cn`。 [公开电报](https://www.cls.cn/telegraph) · [机构及版权合作](https://image.cls.cn/html/business/cooperation_671.html)
+- **东方财富股吧**。个股讨论区可手动打开，公开资料尚未确认帖子供数接口。可向东方财富数据服务咨询，并核对社区内容的授权要求。 [个股讨论区样本](https://guba.eastmoney.com/list,600162.html) · [数据服务](https://choice.eastmoney.com/product/datacenter) · [社区规则](https://gubaf10.eastmoney.com/gltl.aspx)
 
 ## 实现与验证
 
 ```mermaid
 flowchart LR
   A[定时任务或按订阅检索] --> B[模型请求调用检索工具]
-  B --> C[查官方原文并核对证券代码]
+  B --> C[查来源记录并核对证券或政策主题]
   A -->|无模型或模型异常| C
   C --> D[保存来源记录]
   D --> E[站内资讯记录]
@@ -100,6 +115,7 @@ flowchart LR
 | [`server/runtime.cjs`](server/runtime.cjs) | 订阅、调度、去重、采集记录与模型调用 |
 | [`server/mail.cjs`](server/mail.cjs)、[`server/mail-queue.cjs`](server/mail-queue.cjs) | SMTP 投递、通知队列和发信结果 |
 | [`server/sse.cjs`](server/sse.cjs)、[`server/szse.cjs`](server/szse.cjs)、[`server/nvidia.cjs`](server/nvidia.cjs) | 公开公告与官方新闻稿适配器 |
+| [`server/policy.cjs`](server/policy.cjs) | 广东省政务服务和数据管理局及中国政府网政策采集 |
 | [`server/providers.cjs`](server/providers.cjs)、[`server/search-plan.cjs`](server/search-plan.cjs)、[`server/enrichment.cjs`](server/enrichment.cjs) | 模型请求、密钥保护、工具调用验证与摘要校验 |
 | [`assets/`](assets/) | 工作台界面、来源状态和证券名录 |
 

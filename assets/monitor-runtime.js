@@ -44,7 +44,10 @@
   const mailTest = get("runtime-mail-test");
   const sourceLabels = new Map([
     ["sse", "上交所公告"], ["nvidia", "NVIDIA 新闻室"], ["choice", "Choice 资讯"], ["cninfo", "巨潮资讯公告"],
+    ["gd-policy", "广东省政务服务和数据管理局"], ["gov-policy", "中国政府网"],
   ]);
+  const sectorLabels = new Map((window.monitorData?.targets ?? [])
+    .filter((target) => target.kind === "sector").map(({ id, label }) => [id, label]));
   const field = (name) => form.elements.namedItem(name);
   const mailField = (name) => mailForm.elements.namedItem(name);
   const timeFormat = new Intl.DateTimeFormat("zh-CN", {
@@ -358,6 +361,10 @@
     inboxAge.value = "all";
   }
 
+  function eventSectorLabels(event) {
+    return Array.isArray(event.sectors) ? event.sectors.map((id) => sectorLabels.get(id)).filter(Boolean) : [];
+  }
+
   function renderInbox() {
     if (!inbox || !runtime) return;
     const terms = inboxFilter.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -377,7 +384,7 @@
         const timestamp = Date.parse(event.timestamp);
         if (!Number.isFinite(timestamp) || (age === "recent" ? timestamp < cutoff : timestamp >= cutoff)) return false;
       }
-      const text = [event.title, sourceLabels.get(event.sourceId),
+      const text = [event.title, event.summary, sourceLabels.get(event.sourceId), ...eventSectorLabels(event),
         ...(event.securities ?? []).flatMap(({ market, symbol }) => [symbol, symbol + "." + market, market + ":" + symbol]),
       ].join(" ").toLowerCase();
       return terms.every((term) => text.includes(term));
@@ -388,6 +395,7 @@
     inboxCount.textContent = "共 " + visible.length + " 条" + (scope?.rule ? "匹配资讯" : "联网资讯") + " · 按发布时间从新到旧";
     const cards = visible.map((item) => {
       const event = item.event ?? {};
+      const sectors = eventSectorLabels(event);
       const article = node("article", "monitor-panel alert-card");
       const published = event.displayTime || displayTime(event.timestamp || item.publishedAt);
       const headline = node("div", "alert-top");
@@ -397,6 +405,7 @@
       headline.append(node("span", "state-chip enabled", sourceLabels.get(event.sourceId) ?? "联网资讯"));
       if (securities.length) headline.append(node("span", "", securities.join("、")));
       article.append(headline, node("h3", "", event.title || "来源记录"));
+      if (sectors.length) article.append(node("p", "", "涉及板块 · " + sectors.join("、")));
       if (published) article.append(node("p", "", "发布时间 · " + published));
       if (displayTime(item.addedAt)) article.append(node("p", "", "采集时间 · " + displayTime(item.addedAt)));
       if (event.summary) article.append(node("p", "", event.summary));
@@ -443,14 +452,14 @@
   }
 
   function renderSourceHealth() {
-    for (const id of ["sse", "nvidia", "cninfo"]) {
+    for (const id of ["sse", "nvidia", "cninfo", "gd-policy", "gov-policy"]) {
       const card = document.querySelector('[data-source-id="' + id + '"]');
       if (!card) continue;
       const check = runtime.agent.sourceHealth?.[id];
       const status = card.querySelector(".state-chip");
       status.textContent = !check ? "可联网" : !check.succeeded ? "最近检查失败" :
-        check.succeeded < check.checked ? "部分检查失败" : "最近检查成功";
-      status.classList.toggle("enabled", !check || check.succeeded === check.checked);
+        check.error || check.succeeded < check.checked ? "部分检查失败" : "最近检查成功";
+      status.classList.toggle("enabled", !check || (!check.error && check.succeeded === check.checked));
       const line = card.querySelector(".source-check");
       line.textContent = check ? [
         "最近检查 " + displayTime(check.lastAttempt),

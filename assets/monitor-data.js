@@ -6,6 +6,8 @@
     { id: "xag-usd", label: "国际现货白银", code: "XAG/USD", kind: "instrument", memberOf: ["nonferrous"] },
     { id: "comex-si", label: "COMEX 白银期货", code: "COMEX:SI", kind: "instrument", memberOf: ["nonferrous"] },
     { id: "ai-chips", label: "AI 芯片", code: "AI 芯片主题", kind: "sector" },
+    { id: "semiconductors", label: "半导体与集成电路", code: "产业政策主题", kind: "sector", aliases: ["半导体", "芯片", "国产芯片", "集成电路"] },
+    { id: "a-share-market", label: "A 股市场", code: "资本市场政策主题", kind: "sector", aliases: ["资本市场", "股市", "稳市", "国家队"] },
     { id: "ev-battery", label: "新能源车电池", code: "国证 980032", kind: "sector" },
     { id: "nonferrous", label: "有色金属", code: "有色金属主题", kind: "sector" },
   ];
@@ -13,8 +15,10 @@
   // Only sources supported by an adapter can be selected for new subscriptions.
   const sources = [
     { id: "nvidia", name: "NVIDIA 新闻室", type: "官方披露", status: "可联网", detail: "通过公司 RSS 检索 NVIDIA（NVDA）的公开新闻稿。", selectable: true, url: "https://investor.nvidia.com/investor-resources/rss/default.aspx" },
-    { id: "cninfo", name: "巨潮资讯 / 深证信", type: "官方披露", status: "可联网", detail: "可按深市证券代码查询近期公开公告。深证信的数据服务另有授权。", selectable: true, url: "https://www.cninfo.com.cn/new/commonUrl?url=disclosure%2Flist%2Fnotice", linkLabel: "查看公开公告" },
+    { id: "cninfo", name: "巨潮资讯 / 深证信", type: "官方披露", status: "可联网", detail: "当前接入巨潮资讯深市公开公告，按证券代码查询。深证信是另行授权的数据服务。", selectable: true, url: "https://www.cninfo.com.cn/new/commonUrl?url=disclosure%2Flist%2Fnotice", linkLabel: "查看公开公告" },
     { id: "sse", name: "上海证券交易所", type: "官方披露", status: "可联网", detail: "可按沪市证券代码检索公开公告。", selectable: true, url: "https://www.sse.com.cn/" },
+    { id: "gd-policy", name: "广东省政务服务和数据管理局", type: "官方政策", status: "可联网", detail: "跟踪局方的公开通知公告，覆盖半导体与集成电路、AI 芯片政策。", selectable: true, url: "https://zfsg.gd.gov.cn/zwgk/gggs/index.html", linkLabel: "查看通知公告" },
+    { id: "gov-policy", name: "中国政府网", type: "官方政策", status: "可联网", detail: "跟踪中国政府网要闻中的国务院会议和政策，覆盖 A 股市场相关政策。", selectable: true, url: "https://www.gov.cn/yaowen/liebiao/", linkLabel: "查看中国政府网要闻" },
     {
       id: "choice", name: "东方财富 Choice", type: "付费信息", status: "待授权", selectable: false,
       detail: "申请量化试用时请确认包含个股资讯查询（CFN / companynews）。授权并取得 API Key 后，可在本机用证券代码验证。",
@@ -29,14 +33,14 @@
     },
     {
       id: "guba", name: "东方财富股吧", type: "社区", status: "待供数授权", selectable: false,
-      detail: "公开股吧可浏览。自动跟踪帖子需要确认数据接口和使用范围。",
+      detail: "股吧可公开浏览。自动跟踪帖子仍待确认官方供数接口、存储及展示权限。",
       url: "https://guba.eastmoney.com/", accessLinks: [{ label: "数据服务咨询", url: "https://choice.eastmoney.com/product/datacenter" }],
     },
     { id: "sec", name: "SEC EDGAR", type: "官方披露", status: "未接入", detail: "可在 SEC 查询公司申报及收件时间。", selectable: false, url: "https://www.sec.gov/about/rss-feeds" },
     { id: "shfe", name: "上海期货交易所", type: "官方披露", status: "未接入", detail: "公开交易所通知，行情数据另有使用条件。", selectable: false, url: "https://www.shfe.com.cn/" },
     { id: "sato", name: "SATO Technologies", type: "官方披露", status: "未接入", detail: "数据中心运营商的公开消息。", selectable: false, url: "https://corp.bysato.com/" },
-    { id: "jin10", name: "金十数据", type: "快讯", status: "待授权", detail: "自动供数、存储和展示授权待确认。", selectable: false, url: "https://mcp.jin10.com/app/doc.html" },
-    { id: "cls", name: "财联社", type: "快讯", status: "待授权", detail: "商业推送与展示范围待确认。", selectable: false, url: "https://www.cls.cn/telegraph" },
+    { id: "jin10", name: "金十数据", type: "快讯", status: "待授权", detail: "个人可在官方开放平台申请 Token。持续采集前需确认自动调用频率、存储、展示和邮件转发的授权范围。", selectable: false, url: "https://mcp.jin10.com/app/", linkLabel: "开通个人 Token", accessLinks: [{ label: "开放平台文档", url: "https://mcp.jin10.com/app/doc.html" }] },
+    { id: "cls", name: "财联社", type: "快讯", status: "待授权", detail: "电报可公开浏览。持续供数、存储、站内展示和邮件转发，请向财联社机构业务或版权合作团队确认。", selectable: false, url: "https://image.cls.cn/html/business/cooperation_671.html", linkLabel: "机构业务与版权合作", accessLinks: [{ label: "查看公开电报", url: "https://www.cls.cn/telegraph" }] },
     { id: "ap", name: "美联社", type: "媒体", status: "未接入", detail: "可查公开财经报道及媒体原文。", selectable: false, url: "https://apnews.com/hub/business" },
     { id: "techmeme", name: "Techmeme", type: "媒体索引", status: "未接入", detail: "提供科技新闻索引，原稿由对应媒体发布。", selectable: false, url: "https://www.techmeme.com/river" },
     { id: "xueqiu", name: "雪球", type: "社区", status: "待授权", detail: "自动取得帖子或展示内容的授权待确认。", selectable: false, url: "https://xueqiu.com/" },
