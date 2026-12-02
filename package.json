@@ -12,6 +12,7 @@
     "test": "node --test"
   },
   "dependencies": {
+    "@weibo-ai/weibo-cli": "0.9.10",
     "nodemailer": "10.6.1"
   }
 }

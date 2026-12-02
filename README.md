@@ -87,6 +87,12 @@ npm run demo
 | [上海期货交易所](https://www.shfe.com.cn/) | 沪银主力、有色金属相关公开公告 | 读取公告标题、编号和日期，入口指向交易所官网，记录留在本机 |
 | [SATO Technologies 发行人发布](https://www.tmxnewsfile.com/company/8298/SATO-Technologies-Corp.) | `TSXV:SATO` 新闻稿 | 读取发行人在 TMX Newsfile 的公开 RSS，保留发行稿链接，记录留在本机 |
 | [金十数据官方 MCP](https://mcp.jin10.com/app/doc.html) | 获授权后的 A 股市场快讯 | 在「来源状态」保存个人 Token 并确认资料使用范围，成功取到样本后可订阅，记录留在本机 |
+| [Techmeme RSS](https://www.techmeme.com/feed.xml) | AI 芯片、半导体与集成电路科技报道索引 | 保留标题、索引时间和 Techmeme 链接，在本机查看 |
+| [FXStreet RSS](https://xml.fxstreet.com/news/forex-news/index.xml) | 国际现货白银、有色金属相关报道 | 保留标题、时间和来源链接，在本机查看 |
+| [白银协会 RSS](https://silverinstitute.org/category/press-releases/feed/) | 国际白银供需、投资与研究发布 | 保留标题、时间和来源链接，在本机查看 |
+| [CME Group RSS](https://www.cmegroup.com/rss.html) | CME 清算通知 | 在「板块与市场」选「CME 清算通知」。保留原始标题、署名、链接和 RSS 时间，条目随当前订阅读取，仅显示在本机内存。RSS 标注可能是生效时间，工作台按收到的时间排列这些通知 |
+| [AP Media API](https://developer.ap.org/ap-media-api/) | 获授权后的 A 股市场、半导体与集成电路报道 | 已实现套餐内文本搜索。在「来源状态」验证 Live API Key 和许可后开放订阅 |
+| [微博官方 CLI](https://open.weibo.com/cli/quickstart) | 获授权后的半导体公开博文 | 从官方搜索取公开博文编号和时间。在「来源状态」验证 Token 与检索权限后开放订阅 |
 | [东方财富 Choice](https://quantapi.eastmoney.com/Upload/EMQuantAPI_Python.html) | 已验证权限的个股资讯 | 可选。需官方 Python SDK 和资讯账号权限，元数据留在本机 |
 
 公开采集依赖上游网页及 RSS 的更新频率与可用性，断线后的覆盖范围取决于上游仍可读取的记录。运行版保留最近入库的 2,000 条资讯。App 推送仍在规划中。
@@ -99,6 +105,12 @@ npm run demo
 - **金十数据**。在官方 MCP 平台激活个人 Token。确认账号允许周期性读取并在本机保存及展示后，在 Windows「来源状态」保存 Token，点「验证金十资讯权限」。成功读到样本后，可在「A 股市场」订阅中选择金十。Token 按当前 Windows 账户加密保存。 [MCP 开通](https://mcp.jin10.com/app/) · [接入指南](https://mcp.jin10.com/app/doc.html) · [商务联系](https://www.jin10.com/about/index.html)
 - **财联社**。公开电报可浏览，机构供数可联系 `cls_tob@cls.cn`，内容授权可联系 `copyright@cls.cn`。 [公开电报](https://www.cls.cn/telegraph) · [机构及版权合作](https://image.cls.cn/html/business/cooperation_671.html)
 - **东方财富股吧**。个股讨论区可手动打开，公开资料尚未确认帖子供数接口。可向东方财富数据服务咨询，并核对社区内容的授权要求。 [个股讨论区样本](https://guba.eastmoney.com/list,600162.html) · [数据服务](https://choice.eastmoney.com/product/datacenter) · [社区规则](https://gubaf10.eastmoney.com/gltl.aspx)
+- **美联社**。需要 Live API Key、套餐中的文本搜索权限及本机留存展示许可。收到可核验的样本后开放订阅。 [授权申请](https://www.ap.org/content/subscriptions/) · [访问模式](https://api.ap.org/media/v/docs/Access_Modes.htm)
+- **微博**。通过开放平台做开发者认证、开通服务并完成设备 OAuth 授权。工作台通过固定的官方 `search statuses/limited` 查询半导体，调用消耗账号额度。令牌通过「来源状态」在本机录入。 [官方准备流程](https://open.weibo.com/cli/quickstart)
+- **钢之家**。官方列有数据端口和定制 XML 服务。需要合同提供供数地址、字段、更新频率和许可条款。 [钢之家数据端口](https://www.steelhome.cn/data/) · [XML 服务说明](https://steelhome.cn/en/service.php)
+- **雪球**。需要平台授权的社区帖子接口，使用协议限制自动访问、缓存和未经授权的 AI 使用。 [雪球使用协议](https://xueqiu.com/about/terms)
+- **Google Finance**。行情网页供人工查阅。Google 表格 `GOOGLEFINANCE` 有自己的用途和访问限制，目前未核实能在这个应用里使用的官方资讯 API。 [Google Finance 使用条款](https://www.google.com/intl/en/googlefinance/disclaimer/)
+- **CME 实时行情与历史结算**。独立于已接入的清算公告，需通过 CME 数据服务开通。 [官方 RSS 阅读条款](https://www.cmegroup.com/rss-terms-and-conditions.html) · [CME 数据服务](https://dataservices.cmegroup.com/pages/home)
 
 ## 实现与验证
 
@@ -123,6 +135,8 @@ flowchart LR
 | [`server/policy.cjs`](server/policy.cjs) | 广东省政务服务和数据管理局及中国政府网政策采集 |
 | [`server/sec.cjs`](server/sec.cjs)、[`server/shfe.cjs`](server/shfe.cjs)、[`server/sato.cjs`](server/sato.cjs) | SEC 公开申报、交易所通知及 SATO 发行人新闻稿 |
 | [`server/jin10.cjs`](server/jin10.cjs) | 金十官方 MCP 通信与 A 股快讯匹配 |
+| [`server/media-feeds.cjs`](server/media-feeds.cjs)、[`server/metals-feeds.cjs`](server/metals-feeds.cjs) | 科技新闻索引、市场报道与金属主题 RSS |
+| [`server/ap.cjs`](server/ap.cjs)、[`server/weibo.cjs`](server/weibo.cjs) | AP 授权文本搜索与微博官方读接口 |
 | [`server/providers.cjs`](server/providers.cjs)、[`server/search-plan.cjs`](server/search-plan.cjs)、[`server/enrichment.cjs`](server/enrichment.cjs) | 模型请求、密钥保护、工具调用验证与摘要校验 |
 | [`assets/`](assets/) | 工作台界面、来源状态和证券名录 |
 

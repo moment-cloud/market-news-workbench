@@ -312,6 +312,26 @@ test("source setup requires explicit consent and successful proofs before SEC an
   assert.doesNotMatch(JSON.stringify(result), /example@example\.com|sample-source-cipher|fixture-only-token/);
 });
 
+test("CME announces only the clearing theme and is removed without being archived", async (t) => {
+  const stateDir = scratch(t);
+  const notice = policy("cme-only-fixture", "cme", ["cme-notices"], "2026-12-02");
+  let present = true;
+  const runtime = createRuntime({ stateDir, env: {}, fetchMetals: async () => {
+    if (!present) throw new Error("fixture feed unavailable");
+    return { events: [notice], warning: "" };
+  } });
+  t.after(runtime.close);
+  await assert.rejects(runtime.scanNow({ rules: [policyRule("白银", "cme", "comex-si")] }), /覆盖该标的或板块/);
+  const rules = [policyRule("清算", "cme", "cme-notices")];
+  await runtime.scanNow({ rules });
+  assert.equal(runtime.status().inbox[0].id, notice.id);
+  assert.doesNotMatch(fs.readFileSync(path.join(stateDir, "runtime.json"), "utf8"), /cme-only-fixture/);
+  present = false;
+  await runtime.scanNow({ rules });
+  assert.equal(runtime.status().inbox.length, 0);
+  assert.match(runtime.status().agent.sourceHealth.cme.error, /fixture feed unavailable/);
+});
+
 test("email only sends a test on request and sends new background matches once across restarts", async (t) => {
   const stateDir = scratch(t);
   const smtp = { host: "smtp.example.com", port: 465, username: "sender@example.com", recipient: "receiver@example.com" };

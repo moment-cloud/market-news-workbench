@@ -13,6 +13,10 @@ const { fetchSecFilings, validSecContact } = require("./sec.cjs");
 const { fetchShfeNotices } = require("./shfe.cjs");
 const { fetchSatoNews } = require("./sato.cjs");
 const { fetchJin10Flash } = require("./jin10.cjs");
+const { fetchApNews } = require("./ap.cjs");
+const { fetchMediaFeed } = require("./media-feeds.cjs");
+const { fetchMetalsFeed } = require("./metals-feeds.cjs");
+const { fetchWeiboPosts } = require("./weibo.cjs");
 const { runChoiceSdk, choiceError, toChoiceEvents } = require("./choice.cjs");
 const { enrichmentPrompt, parseEnrichment } = require("./enrichment.cjs");
 const { searchPlanRequest, orderedJobs } = require("./search-plan.cjs");
@@ -38,16 +42,28 @@ const publicSources = new Map([
   ["gd-policy", "广东省政务服务和数据管理局"], ["gov-policy", "中国政府网"],
   ["sec", "SEC EDGAR"],
 ]);
-const localSourceNames = new Map([["shfe", "上海期货交易所"], ["sato", "SATO Technologies"], ["jin10", "金十数据"], ["choice", "东方财富 Choice"]]);
+const localSourceNames = new Map([
+  ["shfe", "上海期货交易所"], ["sato", "SATO Technologies"], ["choice", "东方财富 Choice"],
+  ["jin10", "金十数据"], ["ap", "美联社"], ["techmeme", "Techmeme"], ["fxstreet", "FXStreet"],
+  ["silver-institute", "白银协会"], ["cme", "CME Group"], ["weibo", "微博"],
+]);
+const tokenSources = new Map([["jin10", "金十"], ["ap", "美联社"], ["weibo", "微博"]]);
 const scopedCoverage = new Map([
   ["gd-policy", ["semiconductors", "ai-chips"]],
   ["gov-policy", ["a-share-market"]],
   ["shfe", ["shfe-ag", "nonferrous"]],
   ["jin10", ["a-share-market"]],
+  ["ap", ["a-share-market", "semiconductors"]],
+  ["techmeme", ["semiconductors", "ai-chips"]],
+  ["fxstreet", ["xag-usd", "nonferrous"]],
+  ["silver-institute", ["xag-usd", "nonferrous"]],
+  ["cme", ["cme-notices"]],
+  ["weibo", ["semiconductors"]],
 ]);
 
+const blankTokenAccess = { cipher: "", allowLocalUse: false, verifiedAt: "", count: 0, error: "" };
 const blankAccess = { sec: { contact: "", verifiedAt: "", count: 0, error: "" },
-  jin10: { cipher: "", allowLocalUse: false, verifiedAt: "", count: 0, error: "" } };
+  ...Object.fromEntries([...tokenSources.keys()].map((id) => [id, blankTokenAccess])) };
 
 class AppError extends Error {
   constructor(status, message) {
@@ -98,7 +114,8 @@ function prepareRules(body, available, allowPaused = false) {
       const target = registry.get(id);
       if (!target) continue;
       for (const [sourceId, targetIds] of scopedCoverage) {
-        if (!request.sources.includes(sourceId) || !targetIds.includes(id) || (sourceId === "jin10" && !available.jin10)) continue;
+        if (!request.sources.includes(sourceId) || !targetIds.includes(id) ||
+            (Object.hasOwn(available, sourceId) && !available[sourceId])) continue;
         const key = (publicSources.has(sourceId) ? "policy:" : "source:") + sourceId;
         jobs.set(key, { key, sourceId, targetIds, code: publicSources.get(sourceId) || localSourceNames.get(sourceId) });
         targets.add(target.id);
@@ -166,6 +183,10 @@ function createRuntime({
   fetchShfe = fetchShfeNotices,
   fetchSato = fetchSatoNews,
   fetchJin10 = fetchJin10Flash,
+  fetchAp = fetchApNews,
+  fetchMedia = fetchMediaFeed,
+  fetchMetals = fetchMetalsFeed,
+  fetchWeibo = fetchWeiboPosts,
   choiceSdk = runChoiceSdk,
   callModel = requestModel,
   planSearch = requestSearchPlan,
@@ -187,9 +208,8 @@ function createRuntime({
   if (fs.existsSync(statePath)) {
     const read = JSON.parse(fs.readFileSync(statePath, "utf8"));
     state = { ...state, ...read, agent: { ...blankAgent, ...read.agent }, choice: { ...blankChoice, ...read.choice },
-      mail: { ...blankMail, ...read.mail }, access: {
-        sec: { ...blankAccess.sec, ...read.access?.sec }, jin10: { ...blankAccess.jin10, ...read.access?.jin10 },
-      } };
+      mail: { ...blankMail, ...read.mail },
+      access: Object.fromEntries(Object.entries(blankAccess).map(([id, defaults]) => [id, { ...defaults, ...read.access?.[id] }])) };
     if (!Array.isArray(read.agent?.jobs) && Array.isArray(read.agent?.symbols)) {
       state.agent.jobs = read.agent.symbols.filter((symbol) => supportedSymbol.test(symbol)).map((symbol) => ({
         key: symbol, sourceId: "sse", symbol, market: "SH", code: symbol + ".SH",
@@ -206,6 +226,8 @@ function createRuntime({
     : null;
   let running = false;
   let scanMode = "";
+  let cmeInbox = [];
+  let cmeExpires = 0;
   let closed = false;
   let timer;
   let nextScan = "";
@@ -235,7 +257,7 @@ function createRuntime({
       version: 1,
       source: "sse",
       commercial: { choice: choiceStatus() },
-      sourceAccess: { sec: sourceStatus("sec"), jin10: sourceStatus("jin10") },
+      sourceAccess: Object.fromEntries(Object.keys(blankAccess).map((id) => [id, sourceStatus(id)])),
       mail: mail.status(),
       modelProviders: Object.fromEntries(Object.entries(providers).map(([id, provider]) => [id, {
         baseUrl: provider.baseUrl, defaultModel: provider.defaultModel, models: provider.models,
@@ -251,7 +273,7 @@ function createRuntime({
         configuredRules: rules.length, running, scanMode, sourceHealth, lastSearch,
         lastAutomaticScan, lastAutomaticResult, lastAutomaticError,
       },
-      inbox: [...state.inbox].sort(byLatestPublication),
+      inbox: [...state.inbox, ...(Date.now() < cmeExpires ? cmeInbox : [])].sort(byLatestPublication),
     };
   }
 
@@ -270,18 +292,19 @@ function createRuntime({
     const access = state.access[id];
     const hasCredential = Boolean(id === "sec" ? access.contact : access.cipher);
     const authorized = id === "sec" || access.allowLocalUse;
-    const result = !hasCredential ? (id === "sec" ? "needs-contact" : "needs-token") :
+    const result = !hasCredential ? (id === "sec" ? "needs-contact" : id === "ap" ? "needs-api-key" : "needs-token") :
       !authorized ? "needs-authorization" : access.verifiedAt ? "available" : access.error ? "failed" : "unverified";
     return { state: result, available: result === "available", hasCredential, authorized, verifiedAt: access.verifiedAt,
       count: access.count, error: access.error };
   }
 
   function sourceAvailability() {
-    return { choice: choiceStatus().available, sec: sourceStatus("sec").available, jin10: sourceStatus("jin10").available };
+    return { choice: choiceStatus().available,
+      ...Object.fromEntries(Object.keys(blankAccess).map((id) => [id, sourceStatus(id).available])) };
   }
 
   function sourceIdFrom(body) {
-    if (body.sourceId !== "sec" && body.sourceId !== "jin10") throw new AppError(400, "此来源的联通设置不可用。");
+    if (!Object.hasOwn(blankAccess, body.sourceId)) throw new AppError(400, "此来源的联通设置不可用。");
     if (testingSources.has(body.sourceId)) throw new AppError(409, "该来源正在验证，请稍后再试。");
     return body.sourceId;
   }
@@ -295,16 +318,23 @@ function createRuntime({
       return;
     }
     const token = typeof body.token === "string" ? body.token.trim() : "";
-    const prior = state.access.jin10;
-    if (!token && !prior.cipher) throw new AppError(400, "请填写在金十官方平台开通的 Token。");
-    if (token && !/^[!-~]{8,2048}$/.test(token)) throw new AppError(400, "金十 Token 格式不正确。");
+    const prior = state.access[id];
+    const label = tokenSources.get(id);
+    if (!token && !prior.cipher) throw new AppError(400, `请填写${label}官方凭据。`);
+    if (token && !/^[!-~]{8,2048}$/.test(token)) throw new AppError(400, `${label}凭据格式不正确。`);
     const allowLocalUse = body.allowLocalUse === true;
     if (!token && allowLocalUse === prior.allowLocalUse) return;
     let cipher = prior.cipher;
     if (token) {
-      try { cipher = encrypt(token); } catch { throw new AppError(500, "本机无法加密保存金十 Token。"); }
+      try { cipher = encrypt(token); } catch { throw new AppError(500, "本机无法加密保存来源凭据。"); }
     }
-    changeState((next) => { next.access.jin10 = { ...blankAccess.jin10, cipher, allowLocalUse }; });
+    changeState((next) => { next.access[id] = { ...blankAccess[id], cipher, allowLocalUse }; });
+  }
+
+  function fetchTokenSource(id) {
+    const task = { jin10: fetchJin10, ap: fetchAp, weibo: fetchWeibo }[id];
+    const token = decrypt(state.access[id].cipher);
+    return task(token);
   }
 
   async function probeSourceAccess(body) {
@@ -317,7 +347,7 @@ function createRuntime({
     let error = "";
     try {
       count = id === "sec" ? (await fetchSec({ market: "NASDAQ", symbol: "NVDA", contact: access.contact })).length
-        : (await fetchJin10(decrypt(access.cipher))).sourceCount;
+        : (await fetchTokenSource(id)).sourceCount;
       if (!Number.isSafeInteger(count) || count < 1) throw new Error("来源未返回可核验的样本记录。");
     } catch (failure) {
       error = text(failure.message, 180) || "来源测试失败。";
@@ -387,13 +417,15 @@ function createRuntime({
     if (job.sourceId === "gd-policy" || job.sourceId === "gov-policy") return fetchPolicies(job.sourceId);
     if (job.sourceId === "shfe") return fetchShfe();
     if (job.sourceId === "sato") return fetchSato(job.symbol);
+    if (job.sourceId === "techmeme" || job.sourceId === "fxstreet") return fetchMedia(job.sourceId);
+    if (job.sourceId === "silver-institute" || job.sourceId === "cme") return fetchMetals(job.sourceId);
     if (job.sourceId === "sec") {
       if (!sourceStatus("sec").available) throw new Error("请在来源状态重新验证 SEC 联系信息。");
       return fetchSec({ symbol: job.symbol, market: job.market, contact: state.access.sec.contact });
     }
-    if (job.sourceId === "jin10") {
-      if (!sourceStatus("jin10").available) throw new Error("请在来源状态验证金十 Token 与使用权限。");
-      return fetchJin10(decrypt(state.access.jin10.cipher));
+    if (tokenSources.has(job.sourceId)) {
+      if (!sourceStatus(job.sourceId).available) throw new Error(`请在来源状态验证${tokenSources.get(job.sourceId)}凭据与使用权限。`);
+      return fetchTokenSource(job.sourceId);
     }
     if (!choiceStatus().available) throw new Error("Choice 尚未验证资讯权限。");
     return withChoiceSession(async () => {
@@ -548,6 +580,7 @@ function createRuntime({
       if (!scope.rules.length) next.agent.enabled = false;
     });
     if (hasNewJob || intervalChanged || !state.agent.enabled) schedule(hasNewJob);
+    if (!scope.jobs.some((job) => job.sourceId === "cme")) cmeInbox = [];
     mail.schedule();
   }
 
@@ -714,9 +747,25 @@ function createRuntime({
         core.matchingEvents({ ...data, sources: enabledSources, events: [event], securityRegistry: registry }, rule).length
       );
       const interrupted = !manual && !state.agent.enabled;
+      const addedAt = new Date().toISOString();
+      let newCme = 0;
+      if (observations.has("cme")) {
+        const current = [...refreshed.values()].find(({ job }) => job.sourceId === "cme" && currentJobs.has(job.key));
+        const previous = new Map((Date.now() < cmeExpires ? cmeInbox : []).map((record) => [record.id, record]));
+        // CME permits personal RSS readership. Keep these rows in memory while the feed is current.
+        cmeInbox = interrupted ? [] : (current?.rows ?? []).flatMap((event) => {
+          const hits = matchesRule(event).map((rule) => rule.name);
+          if (!hits.length) return [];
+          if (!previous.has(event.id)) newCme++;
+          const observed = previous.get(event.id)?.addedAt ?? addedAt;
+          return [{ id: event.id, event: { ...event, sourceTimestamp: event.timestamp, timestamp: observed }, hits, addedAt: observed,
+            publishedAt: event.displayTime, analysisStatus: "local-only" }];
+        });
+        cmeExpires = Date.now() + (state.agent.intervalMinutes + 2) * 60_000;
+      }
       let firstBaseline = false;
-      for (const [key, { rows }] of refreshed) {
-        if (!currentJobs.has(key)) continue;
+      for (const [key, { job, rows }] of refreshed) {
+        if (!currentJobs.has(key) || job.sourceId === "cme") continue;
         const baseline = state.agent.cursors[key];
         if (!baseline) firstBaseline = true;
         if (interrupted) continue;
@@ -747,12 +796,13 @@ function createRuntime({
         }
       }
       const rows = [...candidates.values()].sort((a, b) => Date.parse(b.timestamp) - Date.parse(a.timestamp));
-      const latest = [...refreshed.values()].flatMap(({ rows }) => rows.map((event) => event.timestamp))
+      const latest = [...refreshed.values()].filter(({ job }) => job.sourceId !== "cme")
+        .flatMap(({ rows }) => rows.map((event) => event.timestamp))
         .sort((a, b) => Date.parse(b) - Date.parse(a))[0];
       changeState((next) => {
         rememberReceipt(next, "search", plan.receipt);
-        for (const [key, { rows: events }] of refreshed) {
-          if (!currentJobs.has(key)) continue;
+        for (const [key, { job, rows: events }] of refreshed) {
+          if (!currentJobs.has(key) || job.sourceId === "cme") continue;
           if (!manual && !interrupted) {
             next.agent.cursors[key] = [...new Set([
               ...events.map((event) => event.id),
@@ -760,7 +810,6 @@ function createRuntime({
             ])].slice(0, 240);
           }
         }
-        const addedAt = new Date().toISOString();
         const searchReturnedModel = plan.receipt?.returnedModel || "";
         for (const record of next.inbox) {
           if (reconfirmed.has(record.id)) {
@@ -794,9 +843,9 @@ function createRuntime({
         ))];
         next.agent.latestPublication = latest ?? "";
         next.agent.lastError = errors.join(" · ").slice(0, 700);
-        next.agent.lastResult = "成功读取 " + refreshed.size + " 个来源与标的组合，新增 " + rows.length + " 条命中。";
+        next.agent.lastResult = "成功读取 " + refreshed.size + " 个来源与标的组合，新增 " + (rows.length + newCme) + " 条命中。";
         if (!manual && firstBaseline && !interrupted) next.agent.lastResult += " 首轮每个来源与标的组合最多收录三条，后续跟踪新增。";
-        if (manual && !rows.length && refreshed.size) next.agent.lastResult += " 暂无符合条件且未收录的资讯。";
+        if (manual && !rows.length && !newCme && refreshed.size) next.agent.lastResult += " 暂无符合条件且未收录的资讯。";
         if (!manual) Object.assign(next.agent, {
           lastAutomaticScan: addedAt, lastAutomaticError: next.agent.lastError, lastAutomaticResult: next.agent.lastResult,
         });

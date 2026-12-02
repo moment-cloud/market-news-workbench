@@ -46,6 +46,7 @@
     ["sse", "上交所公告"], ["nvidia", "NVIDIA 新闻室"], ["choice", "Choice 资讯"], ["cninfo", "巨潮资讯公告"],
     ["gd-policy", "广东省政务服务和数据管理局"], ["gov-policy", "中国政府网"],
     ["sec", "SEC EDGAR"], ["shfe", "上海期货交易所"], ["sato", "SATO Technologies"], ["jin10", "金十数据"],
+    ["ap", "美联社"], ["techmeme", "Techmeme"], ["fxstreet", "FXStreet"], ["silver-institute", "白银协会"], ["cme", "CME Group"], ["weibo", "微博"],
   ]);
   const sectorLabels = new Map((window.monitorData?.targets ?? [])
     .filter((target) => target.kind === "sector").map(({ id, label }) => [id, label]));
@@ -407,7 +408,7 @@
       if (securities.length) headline.append(node("span", "", securities.join("、")));
       article.append(headline, node("h3", "", event.title || "来源记录"));
       if (sectors.length) article.append(node("p", "", "涉及板块 · " + sectors.join("、")));
-      if (published) article.append(node("p", "", "发布时间 · " + published));
+      if (published) article.append(node("p", "", (event.sourceId === "cme" || event.sourceId === "techmeme" ? "来源时间" : "发布时间") + " · " + published));
       if (displayTime(item.addedAt)) article.append(node("p", "", "采集时间 · " + displayTime(item.addedAt)));
       if (event.summary) article.append(node("p", "", event.summary));
       if (scope?.rule) {
@@ -436,6 +437,7 @@
       const original = mainOriginal(event.url);
       if (original) {
         if (event.sourceId === "shfe") original.textContent = "打开上期所官网 ↗";
+        if (event.sourceId === "techmeme") original.textContent = "打开 Techmeme 索引 ↗";
         const links = node("p", "alert-links");
         links.append(original);
         article.append(links);
@@ -454,11 +456,11 @@
   }
 
   function renderSourceHealth() {
-    for (const id of ["sse", "nvidia", "cninfo", "gd-policy", "gov-policy", "shfe", "sato", "sec", "jin10"]) {
+    for (const id of ["sse", "nvidia", "cninfo", "gd-policy", "gov-policy", "shfe", "sato", "sec", "jin10", "ap", "techmeme", "fxstreet", "silver-institute", "cme", "weibo"]) {
       const card = document.querySelector('[data-source-id="' + id + '"]');
       if (!card) continue;
       const check = runtime.agent.sourceHealth?.[id];
-      if (id !== "sec" && id !== "jin10") {
+      if (!Object.hasOwn(runtime.sourceAccess ?? {}, id)) {
         const status = card.querySelector(".state-chip");
         status.textContent = !check ? "可联网" : !check.succeeded ? "最近检查失败" :
           check.error || check.succeeded < check.checked ? "部分检查失败" : "最近检查成功";

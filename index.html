@@ -232,6 +232,41 @@
           <p class="field-help">Token 由 Windows 加密保存。验证成功后可为「A 股市场」订阅勾选金十。资讯元数据只在本机显示。</p>
           <p class="form-feedback" data-access-feedback role="status"></p>
         </section>
+        <section data-provider-access="ap" class="monitor-panel source-access" aria-labelledby="ap-access-title" hidden>
+          <div class="panel-heading"><h2 id="ap-access-title">美联社 AP Media API 接入</h2></div>
+          <p class="field-help" data-access-status role="status">正在读取本机接入状态。</p>
+          <div class="source-actions">
+            <a href="https://www.ap.org/content/subscriptions/" target="_blank" rel="noopener noreferrer">咨询 AP 文本许可 ↗</a>
+            <a href="https://developer.ap.org/ap-media-api/" target="_blank" rel="noopener noreferrer">API 官方文档 ↗</a>
+          </div>
+          <form method="post" action="/api/sources/access/settings" class="monitor-form source-access-form" autocomplete="off">
+            <label for="ap-key">AP Media API Key</label>
+            <input id="ap-key" name="token" type="password" maxlength="2048" autocomplete="new-password" disabled>
+            <label class="monitor-option"><input type="checkbox" name="allowLocalUse" disabled> 我的 AP 许可允许周期性搜索并在本机保存和展示资讯元数据</label>
+            <div class="source-actions">
+              <button class="m-button secondary" type="submit" disabled>保存 API Key 和许可</button>
+              <button class="m-button primary" type="button" data-access-probe disabled>验证 AP 文本搜索</button>
+            </div>
+          </form>
+          <p class="field-help">API Key 由 Windows 加密保存。取到有效样本后可订阅「A 股市场」或「半导体与集成电路」，只在本机显示条目。</p>
+          <p class="form-feedback" data-access-feedback role="status"></p>
+        </section>
+        <section data-provider-access="weibo" class="monitor-panel source-access" aria-labelledby="weibo-access-title" hidden>
+          <div class="panel-heading"><h2 id="weibo-access-title">微博官方检索接入</h2></div>
+          <p class="field-help" data-access-status role="status">正在读取本机接入状态。</p>
+          <a href="https://open.weibo.com/cli/quickstart" target="_blank" rel="noopener noreferrer">认证、开通服务与设备授权 ↗</a>
+          <form method="post" action="/api/sources/access/settings" class="monitor-form source-access-form" autocomplete="off">
+            <label for="weibo-token">微博 CLI 设备授权 Token</label>
+            <input id="weibo-token" name="token" type="password" maxlength="2048" autocomplete="new-password" disabled>
+            <label class="monitor-option"><input type="checkbox" name="allowLocalUse" disabled> 我的账号允许定时检索和本机展示元数据，我知悉检索会消耗账号额度</label>
+            <div class="source-actions">
+              <button class="m-button secondary" type="submit" disabled>保存微博凭据</button>
+              <button class="m-button primary" type="button" data-access-probe disabled>验证微博博文搜索</button>
+            </div>
+          </form>
+          <p class="field-help">本机验证只调用官方搜索，不执行发文操作。通过后支持「半导体与集成电路」查询，博文元数据仅在本机显示。</p>
+          <p class="form-feedback" data-access-feedback role="status"></p>
+        </section>
         <section id="choice-access" class="monitor-panel source-access" aria-labelledby="choice-access-title" hidden>
           <div class="panel-heading"><h2 id="choice-access-title">东方财富 Choice 接入</h2></div>
           <p class="field-help" id="choice-access-status" role="status">正在读取本机接入状态。</p>

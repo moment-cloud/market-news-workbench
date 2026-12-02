@@ -10,6 +10,7 @@
   const labels = {
     "needs-contact": "待填写联系邮箱",
     "needs-token": "待填写 Token",
+    "needs-api-key": "待填写 API Key",
     "needs-authorization": "待确认使用授权",
     unverified: "待联通测试",
     failed: "验证未通过",

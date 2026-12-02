@@ -11,6 +11,7 @@
     { id: "a-share-market", label: "A 股市场", code: "资本市场政策主题", kind: "sector", aliases: ["资本市场", "股市", "稳市", "国家队"] },
     { id: "ev-battery", label: "新能源车电池", code: "国证 980032", kind: "sector" },
     { id: "nonferrous", label: "有色金属", code: "有色金属主题", kind: "sector" },
+    { id: "cme-notices", label: "CME 清算通知", code: "CME 通知主题", kind: "sector", aliases: ["CME", "交易所通知", "清算公告"] },
   ];
 
   // Only sources supported by an adapter can be selected for new subscriptions.
@@ -41,16 +42,16 @@
     { id: "shfe", name: "上海期货交易所", type: "交易所公告", status: "可联网", detail: "跟踪沪银主力、有色金属相关公开通知。只在本机展示标题和日期，可到上期所官网核对。", selectable: true, url: "https://www.shfe.com.cn/", linkLabel: "打开上期所官网" },
     { id: "sato", name: "SATO Technologies", type: "公司新闻稿", status: "可联网", detail: "通过 Newsfile 发行人 RSS 跟踪 TSX Venture 的 SATO Technologies（TSXV:SATO）。资讯元数据只在本机显示。", selectable: true, url: "https://corp.bysato.com/", linkLabel: "查看公司官网" },
     { id: "jin10", name: "金十数据", type: "快讯", status: "待 Token 和授权", detail: "已获厂商授权的账号可配置 Token，验证后用于 A 股市场订阅。资讯元数据只在本机显示。", selectable: false, url: "https://mcp.jin10.com/app/", linkLabel: "开通个人 Token", accessLinks: [{ label: "开放平台文档", url: "https://mcp.jin10.com/app/doc.html" }] },
-    { id: "cls", name: "财联社", type: "快讯", status: "待授权", detail: "电报可公开浏览。持续供数、存储、站内展示和邮件转发，请向财联社机构业务或版权合作团队确认。", selectable: false, url: "https://image.cls.cn/html/business/cooperation_671.html", linkLabel: "机构业务与版权合作", accessLinks: [{ label: "查看公开电报", url: "https://www.cls.cn/telegraph" }] },
-    { id: "ap", name: "美联社", type: "媒体", status: "未接入", detail: "可查公开财经报道及媒体原文。", selectable: false, url: "https://apnews.com/hub/business" },
-    { id: "techmeme", name: "Techmeme", type: "媒体索引", status: "未接入", detail: "提供科技新闻索引，原稿由对应媒体发布。", selectable: false, url: "https://www.techmeme.com/river" },
-    { id: "xueqiu", name: "雪球", type: "社区", status: "待授权", detail: "自动取得帖子或展示内容的授权待确认。", selectable: false, url: "https://xueqiu.com/" },
-    { id: "steelhome", name: "钢之家", type: "行情", status: "未接入", detail: "提供产业及期货行情。", selectable: false, url: "https://www.steelhome.com/" },
-    { id: "fxstreet", name: "FXStreet", type: "行情", status: "未接入", detail: "提供公开外汇和商品市场报道。", selectable: false, url: "https://www.fxstreet.com/" },
-    { id: "google-finance", name: "Google Finance", type: "行情", status: "未接入", detail: "提供行情与相关资讯入口。", selectable: false, url: "https://www.google.com/finance/" },
-    { id: "silver-institute", name: "白银协会", type: "行业机构", status: "未接入", detail: "发布商品市场供需研究。", selectable: false, url: "https://silverinstitute.org/" },
-    { id: "weibo", name: "微博", type: "社区", status: "待授权", detail: "正式检索需核实开放平台认证、服务权限和授权范围。", selectable: false, url: "https://open.weibo.com/cli/manual/readiness", linkLabel: "开放平台接入说明" },
-    { id: "cme", name: "CME Group", type: "交易所公告", status: "未接入", detail: "期货结算安排可公开查询，行情和历史结算数据需按使用场景开通。", selectable: false, url: "https://dataservices.cmegroup.com/pages/home", linkLabel: "CME 数据服务" },
+    { id: "cls", name: "财联社", type: "快讯", status: "待机构供数", detail: "机构供数需由财联社提供获授权的接口、样例和账号。公开电报可浏览。", selectable: false, url: "https://image.cls.cn/html/business/cooperation_671.html", linkLabel: "机构业务与版权合作", accessLinks: [{ label: "查看公开电报", url: "https://www.cls.cn/telegraph" }] },
+    { id: "ap", name: "美联社", type: "媒体", status: "待填写 API Key", detail: "已支持 AP Media API 的授权文本搜索。账号需有对应套餐及允许本机留存和展示的权利。验证后可订阅 A 股市场、半导体与集成电路。", selectable: false, url: "https://developer.ap.org/ap-media-api/", linkLabel: "AP Media API", accessLinks: [{ label: "内容许可", url: "https://www.ap.org/content/subscriptions/" }] },
+    { id: "techmeme", name: "Techmeme", type: "媒体索引", status: "可联网", detail: "官方 RSS 跟踪 AI 芯片、半导体与集成电路。标题和时间来自 Techmeme 索引，原报道可从索引打开。", selectable: true, url: "https://www.techmeme.com/", linkLabel: "查看 Techmeme", accessLinks: [{ label: "官方 RSS", url: "https://www.techmeme.com/feed.xml" }] },
+    { id: "xueqiu", name: "雪球", type: "社区", status: "需书面授权", detail: "使用协议限制自动采集、缓存和未经授权的 AI 使用。待雪球提供允许自动获取社区帖子的授权接口。", selectable: false, url: "https://xueqiu.com/about/terms", linkLabel: "雪球使用协议" },
+    { id: "steelhome", name: "钢之家", type: "行情", status: "待 XML 供数", detail: "官方提供按合同定制的 XML 供数。持续采集需取得供数地址、字段样例及使用权限。", selectable: false, url: "https://www.steelhome.cn/data/", linkLabel: "钢之家数据端口", accessLinks: [{ label: "XML 服务说明", url: "https://steelhome.cn/en/service.php" }] },
+    { id: "fxstreet", name: "FXStreet", type: "市场报道", status: "可联网", detail: "使用官方 RSS 跟踪白银/美元及匹配的有色金属报道。标题、发布时间和原文在本机阅读。", selectable: true, url: "https://www.fxstreet.com/news", linkLabel: "查看市场报道", accessLinks: [{ label: "官方 RSS", url: "https://xml.fxstreet.com/news/forex-news/index.xml" }] },
+    { id: "google-finance", name: "Google Finance", type: "行情", status: "网页参考", detail: "可浏览行情。未核实适用于本工作台的官方新闻接口。站外存储和复用受 Google Finance 条款约束。", selectable: false, url: "https://www.google.com/finance/", accessLinks: [{ label: "官方数据使用条款", url: "https://www.google.com/intl/en/googlefinance/disclaimer/" }] },
+    { id: "silver-institute", name: "白银协会", type: "行业机构", status: "可联网", detail: "读取官方 RSS，跟踪国际白银供需、投资和研究发布，保留原文链接。", selectable: true, url: "https://silverinstitute.org/", accessLinks: [{ label: "官方 RSS", url: "https://silverinstitute.org/category/press-releases/feed/" }] },
+    { id: "weibo", name: "微博", type: "社区", status: "待认证和检索权限", detail: "已支持官方 CLI 博文搜索。需开发者认证、服务额度和设备 OAuth 授权，并实际验证搜索权限后可订阅半导体。", selectable: false, url: "https://open.weibo.com/cli/quickstart", linkLabel: "官方 CLI 和认证说明" },
+    { id: "cme", name: "CME Group", type: "交易所公告", status: "可联网", detail: "官方清算通知 RSS 可供本机个人阅读。RSS 标注时间可能是生效日。COMEX 报价、结算及历史行情由专门数据服务提供。", selectable: true, url: "https://www.cmegroup.com/rss.html", linkLabel: "官方 RSS 与使用范围", accessLinks: [{ label: "CME 行情数据服务", url: "https://dataservices.cmegroup.com/pages/home" }] },
   ];
 
   const topics = [
