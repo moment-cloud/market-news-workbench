@@ -273,6 +273,45 @@ test("a new policy in a scheduled scan can notify once across restarts", async (
   }
 });
 
+test("source setup requires explicit consent and successful proofs before SEC and Jin10 can collect", async (t) => {
+  const stateDir = scratch(t);
+  let secReads = 0;
+  let tokenReads = 0;
+  const runtime = createRuntime({
+    stateDir, env: {}, encrypt: () => "sample-source-cipher", decrypt: () => "fixture-only-token",
+    fetchSec: async (request) => {
+      secReads++;
+      assert.equal(request.contact, "example@example.com");
+      return [{ ...sample("filed", "2026-11-30"), sourceId: "sec" }];
+    },
+    fetchJin10: async (token) => {
+      tokenReads++;
+      assert.equal(token, "fixture-only-token");
+      return { sourceCount: 1, warning: "", events: [policy("flash", "jin10", ["a-share-market"], "2026-11-30")] };
+    },
+  });
+  t.after(runtime.close);
+  const scopeSec = { rules: [{ ...scope.rules[0], sources: ["sec"] }] };
+  const scopeJin = { rules: [policyRule("市场快讯", "jin10", "a-share-market")] };
+  await assert.rejects(runtime.scanNow(scopeSec), /覆盖该标的或板块/);
+  await assert.rejects(runtime.scanNow(scopeJin), /覆盖该标的或板块/);
+  assert.throws(() => runtime.saveSourceAccess({ sourceId: "sec", contact: "example@example.com" }), /确认/);
+  runtime.saveSourceAccess({ sourceId: "sec", contact: "example@example.com", allowContact: true });
+  runtime.saveSourceAccess({ sourceId: "jin10", token: "fixture-only-token" });
+  await assert.rejects(runtime.probeSourceAccess({ sourceId: "jin10" }), /确认/);
+  assert.equal(tokenReads, 0);
+  assert.equal(secReads, 0);
+  runtime.saveSourceAccess({ sourceId: "jin10", allowLocalUse: true });
+  await runtime.probeSourceAccess({ sourceId: "sec" });
+  await runtime.probeSourceAccess({ sourceId: "jin10" });
+  await runtime.scanNow({ rules: [...scopeSec.rules, ...scopeJin.rules] });
+  const result = runtime.status();
+  assert.equal(result.sourceAccess.sec.available, true);
+  assert.equal(result.sourceAccess.jin10.available, true);
+  assert.equal(result.inbox.find(({ id }) => id === "flash").analysisStatus, "local-only");
+  assert.doesNotMatch(JSON.stringify(result), /example@example\.com|sample-source-cipher|fixture-only-token/);
+});
+
 test("email only sends a test on request and sends new background matches once across restarts", async (t) => {
   const stateDir = scratch(t);
   const smtp = { host: "smtp.example.com", port: 465, username: "sender@example.com", recipient: "receiver@example.com" };

@@ -9,6 +9,7 @@
     { id: "NASDAQ", label: "纳斯达克" },
     { id: "NYSE", label: "纽约证券交易所" },
     { id: "NYSEAMERICAN", label: "NYSE American" },
+    { id: "TSXV", label: "TSX Venture" },
   ];
   const mainlandMarkets = ["SH", "SZ", "BJ"];
   const usMarkets = ["NASDAQ", "NYSE", "NYSEAMERICAN"];
@@ -20,6 +21,7 @@
     ["NASDAQ", "NASDAQ"], ["NASD", "NASDAQ"], ["XNAS", "NASDAQ"],
     ["NYSE", "NYSE"], ["XNYS", "NYSE"],
     ["NYSEAMERICAN", "NYSEAMERICAN"], ["AMEX", "NYSEAMERICAN"], ["XASE", "NYSEAMERICAN"],
+    ["TSXV", "TSXV"],
   ]);
   const legacyStocks = new Map([
     ["NASDAQ:NVDA", { id: "nvda", aliases: ["NVIDIA", "NVIDIA Corporation", "英偉達"], memberOf: ["ai-chips"] }],
@@ -66,7 +68,7 @@
     const { symbol } = ticker;
     if (mainlandMarkets.includes(market)) return /^\d{6}$/.test(symbol) ? symbol : "";
     if (market === "HK") return /^\d{1,5}$/.test(symbol) && Number(symbol) > 0 ? symbol.padStart(5, "0") : "";
-    if (usMarkets.includes(market)) {
+    if (usMarkets.includes(market) || market === "TSXV") {
       return /^[A-Z][A-Z0-9]{0,9}(?:[.-][A-Z0-9]{1,4})?$/.test(symbol) ? symbol.replace(".", "-") : "";
     }
     return "";
@@ -91,7 +93,7 @@
   function makeStock(market, symbol, name, extra = {}) {
     const key = market + ":" + symbol;
     const legacy = legacyStocks.get(key);
-    const code = usMarkets.includes(market) ? key : symbol + "." + market;
+    const code = usMarkets.includes(market) || market === "TSXV" ? key : symbol + "." + market;
     const memberOf = extra.memberOf ?? legacy?.memberOf;
     return {
       id: legacy?.id ?? "stock:" + key,

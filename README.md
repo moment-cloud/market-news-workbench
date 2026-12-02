@@ -83,15 +83,20 @@ npm run demo
 | [NVIDIA 新闻室](https://investor.nvidia.com/investor-resources/rss/default.aspx) | 该发布方的公司官方新闻稿 | 读取官方 RSS，保留新闻稿原文链接 |
 | [广东省政务服务和数据管理局通知公告](https://zfsg.gd.gov.cn/zwgk/gggs/index.html) | 半导体与集成电路、AI 芯片政策主题 | `gd-policy` 读取局方公开通知和政策，保留原文链接 |
 | [中国政府网要闻](https://www.gov.cn/yaowen/liebiao/) | A 股市场政策主题 | `gov-policy` 读取公开要闻中的国务院会议及相关政策，保留原文链接 |
+| [SEC EDGAR](https://www.sec.gov/search-filings/edgar-application-programming-interfaces) | 纳斯达克、纽交所、NYSE American 美股的主要公司申报 | 在「来源状态」填联系邮箱并测试通过后，按交易所和代码核对公司编号，保留申报时间与原文 |
+| [上海期货交易所](https://www.shfe.com.cn/) | 沪银主力、有色金属相关公开公告 | 读取公告标题、编号和日期，入口指向交易所官网，记录留在本机 |
+| [SATO Technologies 发行人发布](https://www.tmxnewsfile.com/company/8298/SATO-Technologies-Corp.) | `TSXV:SATO` 新闻稿 | 读取发行人在 TMX Newsfile 的公开 RSS，保留发行稿链接，记录留在本机 |
+| [金十数据官方 MCP](https://mcp.jin10.com/app/doc.html) | 获授权后的 A 股市场快讯 | 在「来源状态」保存个人 Token 并确认资料使用范围，成功取到样本后可订阅，记录留在本机 |
 | [东方财富 Choice](https://quantapi.eastmoney.com/Upload/EMQuantAPI_Python.html) | 已验证权限的个股资讯 | 可选。需官方 Python SDK 和资讯账号权限，元数据留在本机 |
 
 公开采集依赖上游网页及 RSS 的更新频率与可用性，断线后的覆盖范围取决于上游仍可读取的记录。运行版保留最近入库的 2,000 条资讯。App 推送仍在规划中。
 
 ### 授权来源与候选入口
 
+- **SEC EDGAR**。公开读取 API 无需密钥。填写有效联系邮箱后，点击「验证 SEC 联通」。邮箱存于本机，访问 SEC 时随 `User-Agent` 发送，以遵守公平访问要求。验证后，按交易所和股票代码订阅 SEC EDGAR。 [SEC 公平访问说明](https://www.sec.gov/search-filings/edgar-search-assistance/accessing-edgar-data)
 - **Choice**。申请量化接口试用时确认包含 `CFN/companynews`，再安装官方 SDK，使用获授权的 API Key 在本机「来源状态」验证。试用和权限可向客户经理或 **400-620-1818** 咨询。 [申请试用](https://quantapi.eastmoney.com/vuepage/#/tryuse?from=web) · [权限开通](https://quantapi.eastmoney.com/AIGuide/PromotionPage?from=web) · [SDK 下载](https://quantapi.eastmoney.com/Download?from=web)
 - **Wind**。通过 Client API 页面申请试用。持续运行的后台服务可向 Wind 咨询 Server API 的个股新闻舆情权限。 [Client API 试用](https://www.wind.com.cn/portal/zh/ClientApi/index.html) · [Server API](https://www.wind.com.cn/portal/zh/WDS/sapi.html)
-- **金十数据**。官方 MCP 登录后可在「管理 Token」中激活凭证。后台采集、缓存和站外投递所需的许可需向金十确认。 [MCP 开通](https://mcp.jin10.com/app/) · [接入指南](https://mcp.jin10.com/app/doc.html) · [商务联系](https://www.jin10.com/about/index.html)
+- **金十数据**。在官方 MCP 平台激活个人 Token。确认账号允许周期性读取并在本机保存及展示后，在 Windows「来源状态」保存 Token，点「验证金十资讯权限」。成功读到样本后，可在「A 股市场」订阅中选择金十。Token 按当前 Windows 账户加密保存。 [MCP 开通](https://mcp.jin10.com/app/) · [接入指南](https://mcp.jin10.com/app/doc.html) · [商务联系](https://www.jin10.com/about/index.html)
 - **财联社**。公开电报可浏览，机构供数可联系 `cls_tob@cls.cn`，内容授权可联系 `copyright@cls.cn`。 [公开电报](https://www.cls.cn/telegraph) · [机构及版权合作](https://image.cls.cn/html/business/cooperation_671.html)
 - **东方财富股吧**。个股讨论区可手动打开，公开资料尚未确认帖子供数接口。可向东方财富数据服务咨询，并核对社区内容的授权要求。 [个股讨论区样本](https://guba.eastmoney.com/list,600162.html) · [数据服务](https://choice.eastmoney.com/product/datacenter) · [社区规则](https://gubaf10.eastmoney.com/gltl.aspx)
 
@@ -116,6 +121,8 @@ flowchart LR
 | [`server/mail.cjs`](server/mail.cjs)、[`server/mail-queue.cjs`](server/mail-queue.cjs) | SMTP 投递、通知队列和发信结果 |
 | [`server/sse.cjs`](server/sse.cjs)、[`server/szse.cjs`](server/szse.cjs)、[`server/nvidia.cjs`](server/nvidia.cjs) | 公开公告与官方新闻稿适配器 |
 | [`server/policy.cjs`](server/policy.cjs) | 广东省政务服务和数据管理局及中国政府网政策采集 |
+| [`server/sec.cjs`](server/sec.cjs)、[`server/shfe.cjs`](server/shfe.cjs)、[`server/sato.cjs`](server/sato.cjs) | SEC 公开申报、交易所通知及 SATO 发行人新闻稿 |
+| [`server/jin10.cjs`](server/jin10.cjs) | 金十官方 MCP 通信与 A 股快讯匹配 |
 | [`server/providers.cjs`](server/providers.cjs)、[`server/search-plan.cjs`](server/search-plan.cjs)、[`server/enrichment.cjs`](server/enrichment.cjs) | 模型请求、密钥保护、工具调用验证与摘要校验 |
 | [`assets/`](assets/) | 工作台界面、来源状态和证券名录 |
 

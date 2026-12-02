@@ -17,6 +17,7 @@
   <script defer src="assets/monitor.js"></script>
   <script defer src="assets/monitor-runtime.js"></script>
   <script defer src="assets/monitor-source-access.js"></script>
+  <script defer src="assets/monitor-provider-access.js"></script>
 </head>
 <body class="monitor">
   <a class="skip" href="#main">跳到主要内容</a>
@@ -194,9 +195,43 @@
         </header>
         <aside class="monitor-note">
           <strong>公开资讯采集</strong>
-          <p>本机服务可查询巨潮资讯深市公告、上交所公告、NVIDIA 新闻室 RSS，以及广东省政务服务和数据管理局和中国政府网的公开政策。来源卡片会报告最近的检索结果。</p>
-          <p>股吧帖子需单独申请数据接口或授权供数。<a id="runtime-source-help-link" href="http://127.0.0.1:8742/#sources">打开本机运行版的来源设置</a></p>
+          <p>在下方查看各来源覆盖的标的和最近检索结果。标有「待授权」或「待配置」的来源须完成相应配置并通过测试。</p>
+          <p><a id="runtime-source-help-link" href="http://127.0.0.1:8742/#sources">打开本机运行版的来源设置</a></p>
         </aside>
+        <section data-provider-access="sec" class="monitor-panel source-access" aria-labelledby="sec-access-title" hidden>
+          <div class="panel-heading"><h2 id="sec-access-title">SEC EDGAR 接入</h2></div>
+          <p class="field-help" data-access-status role="status">正在读取本机接入状态。</p>
+          <form method="post" action="/api/sources/access/settings" class="monitor-form source-access-form" autocomplete="off">
+            <label for="sec-contact">联系邮箱</label>
+            <input id="sec-contact" name="contact" type="email" maxlength="160" autocomplete="off" required disabled>
+            <label class="monitor-option"><input type="checkbox" name="allowContact" required disabled> 同意按 SEC 的公平访问规则，将这个邮箱作为联系信息随请求的 User-Agent 发给 SEC</label>
+            <div class="source-actions">
+              <button class="m-button secondary" type="submit" disabled>保存联系邮箱</button>
+              <button class="m-button primary" type="button" data-access-probe disabled>验证 SEC 联通</button>
+            </div>
+          </form>
+          <p class="field-help">测试会查询 NVIDIA（NASDAQ:NVDA）的申报记录。通过后可用纳斯达克、纽约证券交易所或 NYSE American 的证券代码新增 SEC EDGAR 订阅。</p>
+          <p class="form-feedback" data-access-feedback role="status"></p>
+        </section>
+        <section data-provider-access="jin10" class="monitor-panel source-access" aria-labelledby="jin10-access-title" hidden>
+          <div class="panel-heading"><h2 id="jin10-access-title">金十数据接入</h2></div>
+          <p class="field-help" data-access-status role="status">正在读取本机接入状态。</p>
+          <div class="source-actions">
+            <a href="https://mcp.jin10.com/app/" target="_blank" rel="noopener noreferrer">开通官方 Token ↗</a>
+            <a href="https://mcp.jin10.com/app/doc.html" target="_blank" rel="noopener noreferrer">开放平台文档 ↗</a>
+          </div>
+          <form method="post" action="/api/sources/access/settings" class="monitor-form source-access-form" autocomplete="off">
+            <label for="jin10-token">金十 Token</label>
+            <input id="jin10-token" name="token" type="password" maxlength="2048" autocomplete="new-password" disabled>
+            <label class="monitor-option"><input type="checkbox" name="allowLocalUse" disabled> 我已获得金十授权，允许定时调用并在本机保存和展示资讯元数据</label>
+            <div class="source-actions">
+              <button class="m-button secondary" type="submit" disabled>保存 Token 和授权</button>
+              <button class="m-button primary" type="button" data-access-probe disabled>验证金十资讯权限</button>
+            </div>
+          </form>
+          <p class="field-help">Token 由 Windows 加密保存。验证成功后可为「A 股市场」订阅勾选金十。资讯元数据只在本机显示。</p>
+          <p class="form-feedback" data-access-feedback role="status"></p>
+        </section>
         <section id="choice-access" class="monitor-panel source-access" aria-labelledby="choice-access-title" hidden>
           <div class="panel-heading"><h2 id="choice-access-title">东方财富 Choice 接入</h2></div>
           <p class="field-help" id="choice-access-status" role="status">正在读取本机接入状态。</p>

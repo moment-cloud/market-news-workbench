@@ -3,8 +3,8 @@
 const toolName = "search_public_disclosures";
 
 function searchPlanRequest(jobs, sources) {
-  const lookups = jobs.map(({ key, code, sourceId, sectorIds }) => ({
-    job_id: key, ...(sectorIds ? { policy_sector_ids: sectorIds } : { security_code: code }), source: sources.get(sourceId),
+  const lookups = jobs.map(({ key, code, sourceId, sectorIds, targetIds }) => ({
+    job_id: key, ...(targetIds || sectorIds ? { policy_sector_ids: targetIds ?? sectorIds } : { security_code: code }), source: sources.get(sourceId),
   }));
   return {
     instructions: [

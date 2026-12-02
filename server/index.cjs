@@ -92,6 +92,8 @@ function createServer({ port = defaultPort, stateDir = runtimeRoot, demoSession 
     ["/api/sources/choice/inspect", runtime.inspectChoice],
     ["/api/sources/choice/settings", runtime.saveChoice],
     ["/api/sources/choice/probe", runtime.probeChoice],
+    ["/api/sources/access/settings", runtime.saveSourceAccess],
+    ["/api/sources/access/probe", runtime.probeSourceAccess],
     ["/api/agent/settings", runtime.updateAgent],
     ["/api/agent/sync", runtime.syncRules],
     ["/api/agent/scan", runtime.scanNow],

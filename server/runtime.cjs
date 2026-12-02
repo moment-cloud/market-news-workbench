@@ -9,6 +9,10 @@ const { fetchSseAnnouncements } = require("./sse.cjs");
 const { fetchSzseAnnouncements } = require("./szse.cjs");
 const { fetchNvidiaNews } = require("./nvidia.cjs");
 const { fetchPolicyAnnouncements } = require("./policy.cjs");
+const { fetchSecFilings, validSecContact } = require("./sec.cjs");
+const { fetchShfeNotices } = require("./shfe.cjs");
+const { fetchSatoNews } = require("./sato.cjs");
+const { fetchJin10Flash } = require("./jin10.cjs");
 const { runChoiceSdk, choiceError, toChoiceEvents } = require("./choice.cjs");
 const { enrichmentPrompt, parseEnrichment } = require("./enrichment.cjs");
 const { searchPlanRequest, orderedJobs } = require("./search-plan.cjs");
@@ -32,11 +36,18 @@ const { monitorData: data, monitorSecurities: securities, monitorCore: core } = 
 const publicSources = new Map([
   ["sse", "上交所公告"], ["cninfo", "巨潮资讯公告"], ["nvidia", "NVIDIA 新闻室"],
   ["gd-policy", "广东省政务服务和数据管理局"], ["gov-policy", "中国政府网"],
+  ["sec", "SEC EDGAR"],
 ]);
-const policyCoverage = new Map([
+const localSourceNames = new Map([["shfe", "上海期货交易所"], ["sato", "SATO Technologies"], ["jin10", "金十数据"], ["choice", "东方财富 Choice"]]);
+const scopedCoverage = new Map([
   ["gd-policy", ["semiconductors", "ai-chips"]],
   ["gov-policy", ["a-share-market"]],
+  ["shfe", ["shfe-ag", "nonferrous"]],
+  ["jin10", ["a-share-market"]],
 ]);
+
+const blankAccess = { sec: { contact: "", verifiedAt: "", count: 0, error: "" },
+  jin10: { cipher: "", allowLocalUse: false, verifiedAt: "", count: 0, error: "" } };
 
 class AppError extends Error {
   constructor(status, message) {
@@ -65,10 +76,15 @@ function selectedValues(values, allowed) {
   return [...new Set(values.filter((value) => allowed.includes(value)))];
 }
 
-function prepareRules(body, choiceAvailable, allowPaused = false) {
+function scopedTargets(job) {
+  return job.targetIds ?? job.sectorIds;
+}
+
+function prepareRules(body, available, allowPaused = false) {
   const customTargets = Array.isArray(body.customTargets) ? body.customTargets.slice(0, 60) : [];
   const registry = securities.createRegistry(data, customTargets.filter((target) =>
-    choiceCodePattern.test(target?.symbol + "." + target?.market)
+    choiceCodePattern.test(target?.symbol + "." + target?.market) ||
+      (["NASDAQ", "NYSE", "NYSEAMERICAN"].includes(target?.market) && /^[A-Z0-9.-]{1,12}$/.test(target.symbol))
   ).map((target) => ({ market: target.market, symbol: target.symbol, label: text(target.label, 70) })));
   const picked = Array.isArray(body.rules) ? body.rules.slice(0, 100) : [];
   const rules = [];
@@ -81,15 +97,12 @@ function prepareRules(body, choiceAvailable, allowPaused = false) {
     for (const id of possibleTargets) {
       const target = registry.get(id);
       if (!target) continue;
-      if (target.kind === "sector") {
-        for (const [sourceId, sectorIds] of policyCoverage) {
-          if (!request.sources.includes(sourceId) || !sectorIds.includes(id)) continue;
-          const key = "policy:" + sourceId;
-          jobs.set(key, { key, sourceId, sectorIds, code: publicSources.get(sourceId) });
-          targets.add(target.id);
-          sources.add(sourceId);
-        }
-        continue;
+      for (const [sourceId, targetIds] of scopedCoverage) {
+        if (!request.sources.includes(sourceId) || !targetIds.includes(id) || (sourceId === "jin10" && !available.jin10)) continue;
+        const key = (publicSources.has(sourceId) ? "policy:" : "source:") + sourceId;
+        jobs.set(key, { key, sourceId, targetIds, code: publicSources.get(sourceId) || localSourceNames.get(sourceId) });
+        targets.add(target.id);
+        sources.add(sourceId);
       }
       const { symbol, market } = target;
       const code = symbol + "." + market;
@@ -109,7 +122,18 @@ function prepareRules(body, choiceAvailable, allowPaused = false) {
         targets.add(target.id);
         sources.add("nvidia");
       }
-      if (choiceAvailable && request.sources.includes("choice") && choiceCodePattern.test(code)) {
+      if (available.sec && request.sources.includes("sec") && ["NASDAQ", "NYSE", "NYSEAMERICAN"].includes(market) && /^[A-Z0-9.-]{1,12}$/.test(symbol)) {
+        const key = `sec:${market}:${symbol}`;
+        jobs.set(key, { key, sourceId: "sec", symbol, market, code: `${market}:${symbol}` });
+        targets.add(target.id);
+        sources.add("sec");
+      }
+      if (request.sources.includes("sato") && market === "TSXV" && symbol === "SATO") {
+        jobs.set("sato:TSXV:SATO", { key: "sato:TSXV:SATO", sourceId: "sato", symbol, market, code: "TSXV:SATO" });
+        targets.add(target.id);
+        sources.add("sato");
+      }
+      if (available.choice && request.sources.includes("choice") && choiceCodePattern.test(code)) {
         const key = "choice:" + code;
         jobs.set(key, { key, sourceId: "choice", symbol, market, code });
         targets.add(target.id);
@@ -138,6 +162,10 @@ function createRuntime({
   fetchShenzhenAnnouncements = fetchSzseAnnouncements,
   fetchPressReleases = fetchNvidiaNews,
   fetchPolicies = fetchPolicyAnnouncements,
+  fetchSec = fetchSecFilings,
+  fetchShfe = fetchShfeNotices,
+  fetchSato = fetchSatoNews,
+  fetchJin10 = fetchJin10Flash,
   choiceSdk = runChoiceSdk,
   callModel = requestModel,
   planSearch = requestSearchPlan,
@@ -155,11 +183,13 @@ function createRuntime({
     lastSearch: null, lastAutomaticScan: "", lastAutomaticResult: "", lastAutomaticError: "",
   };
   const blankChoice = { cipher: "", sdkReady: null, allowLocalUse: false, state: "", verifiedAt: "", count: 0, lastCode: "" };
-  let state = { models: [], activeModelId: "", modelReceipts: {}, inbox: [], agent: blankAgent, choice: blankChoice, mail: blankMail };
+  let state = { models: [], activeModelId: "", modelReceipts: {}, inbox: [], agent: blankAgent, choice: blankChoice, mail: blankMail, access: blankAccess };
   if (fs.existsSync(statePath)) {
     const read = JSON.parse(fs.readFileSync(statePath, "utf8"));
     state = { ...state, ...read, agent: { ...blankAgent, ...read.agent }, choice: { ...blankChoice, ...read.choice },
-      mail: { ...blankMail, ...read.mail } };
+      mail: { ...blankMail, ...read.mail }, access: {
+        sec: { ...blankAccess.sec, ...read.access?.sec }, jin10: { ...blankAccess.jin10, ...read.access?.jin10 },
+      } };
     if (!Array.isArray(read.agent?.jobs) && Array.isArray(read.agent?.symbols)) {
       state.agent.jobs = read.agent.symbols.filter((symbol) => supportedSymbol.test(symbol)).map((symbol) => ({
         key: symbol, sourceId: "sse", symbol, market: "SH", code: symbol + ".SH",
@@ -180,6 +210,7 @@ function createRuntime({
   let timer;
   let nextScan = "";
   let choiceBusy = false;
+  const testingSources = new Set();
   const listeners = new Set();
   const mail = createMailQueue({ current: () => state, change: changeState, decrypt, sendMail });
 
@@ -204,6 +235,7 @@ function createRuntime({
       version: 1,
       source: "sse",
       commercial: { choice: choiceStatus() },
+      sourceAccess: { sec: sourceStatus("sec"), jin10: sourceStatus("jin10") },
       mail: mail.status(),
       modelProviders: Object.fromEntries(Object.entries(providers).map(([id, provider]) => [id, {
         baseUrl: provider.baseUrl, defaultModel: provider.defaultModel, models: provider.models,
@@ -232,6 +264,68 @@ function createRuntime({
     return {
       state: step, sdkReady: sdkReady === true, hasKey, allowLocalUse, available, verifiedAt, count, lastCode, errorCode,
     };
+  }
+
+  function sourceStatus(id) {
+    const access = state.access[id];
+    const hasCredential = Boolean(id === "sec" ? access.contact : access.cipher);
+    const authorized = id === "sec" || access.allowLocalUse;
+    const result = !hasCredential ? (id === "sec" ? "needs-contact" : "needs-token") :
+      !authorized ? "needs-authorization" : access.verifiedAt ? "available" : access.error ? "failed" : "unverified";
+    return { state: result, available: result === "available", hasCredential, authorized, verifiedAt: access.verifiedAt,
+      count: access.count, error: access.error };
+  }
+
+  function sourceAvailability() {
+    return { choice: choiceStatus().available, sec: sourceStatus("sec").available, jin10: sourceStatus("jin10").available };
+  }
+
+  function sourceIdFrom(body) {
+    if (body.sourceId !== "sec" && body.sourceId !== "jin10") throw new AppError(400, "此来源的联通设置不可用。");
+    if (testingSources.has(body.sourceId)) throw new AppError(409, "该来源正在验证，请稍后再试。");
+    return body.sourceId;
+  }
+
+  function saveSourceAccess(body) {
+    const id = sourceIdFrom(body);
+    if (id === "sec") {
+      const contact = typeof body.contact === "string" ? body.contact.trim() : "";
+      if (!validSecContact(contact) || body.allowContact !== true) throw new AppError(400, "请填写有效联系邮箱，并确认按 SEC 规则用在请求标识中。");
+      if (contact !== state.access.sec.contact) changeState((next) => { next.access.sec = { ...blankAccess.sec, contact }; });
+      return;
+    }
+    const token = typeof body.token === "string" ? body.token.trim() : "";
+    const prior = state.access.jin10;
+    if (!token && !prior.cipher) throw new AppError(400, "请填写在金十官方平台开通的 Token。");
+    if (token && !/^[!-~]{8,2048}$/.test(token)) throw new AppError(400, "金十 Token 格式不正确。");
+    const allowLocalUse = body.allowLocalUse === true;
+    if (!token && allowLocalUse === prior.allowLocalUse) return;
+    let cipher = prior.cipher;
+    if (token) {
+      try { cipher = encrypt(token); } catch { throw new AppError(500, "本机无法加密保存金十 Token。"); }
+    }
+    changeState((next) => { next.access.jin10 = { ...blankAccess.jin10, cipher, allowLocalUse }; });
+  }
+
+  async function probeSourceAccess(body) {
+    const id = sourceIdFrom(body);
+    const access = state.access[id];
+    const status = sourceStatus(id);
+    if (!status.hasCredential || !status.authorized) throw new AppError(400, "请先完成来源联通设置，并确认请求或资料使用权限。");
+    testingSources.add(id);
+    let count = 0;
+    let error = "";
+    try {
+      count = id === "sec" ? (await fetchSec({ market: "NASDAQ", symbol: "NVDA", contact: access.contact })).length
+        : (await fetchJin10(decrypt(access.cipher))).sourceCount;
+      if (!Number.isSafeInteger(count) || count < 1) throw new Error("来源未返回可核验的样本记录。");
+    } catch (failure) {
+      error = text(failure.message, 180) || "来源测试失败。";
+    } finally { testingSources.delete(id); }
+    changeState((next) => Object.assign(next.access[id], {
+      verifiedAt: error ? "" : new Date().toISOString(), count: error ? 0 : count, error,
+    }));
+    if (error) throw new AppError(502, error);
   }
 
   async function inspectChoice() {
@@ -290,7 +384,17 @@ function createRuntime({
     if (job.sourceId === "sse") return fetchAnnouncements(job.symbol);
     if (job.sourceId === "cninfo") return fetchShenzhenAnnouncements(job.symbol);
     if (job.sourceId === "nvidia") return fetchPressReleases(job.symbol);
-    if (policyCoverage.has(job.sourceId)) return fetchPolicies(job.sourceId);
+    if (job.sourceId === "gd-policy" || job.sourceId === "gov-policy") return fetchPolicies(job.sourceId);
+    if (job.sourceId === "shfe") return fetchShfe();
+    if (job.sourceId === "sato") return fetchSato(job.symbol);
+    if (job.sourceId === "sec") {
+      if (!sourceStatus("sec").available) throw new Error("请在来源状态重新验证 SEC 联系信息。");
+      return fetchSec({ symbol: job.symbol, market: job.market, contact: state.access.sec.contact });
+    }
+    if (job.sourceId === "jin10") {
+      if (!sourceStatus("jin10").available) throw new Error("请在来源状态验证金十 Token 与使用权限。");
+      return fetchJin10(decrypt(state.access.jin10.cipher));
+    }
     if (!choiceStatus().available) throw new Error("Choice 尚未验证资讯权限。");
     return withChoiceSession(async () => {
       const result = await choiceSdk({ action: "query", key: decrypt(state.choice.cipher), code: job.code, count: 20 });
@@ -413,7 +517,7 @@ function createRuntime({
 
   function updateAgent(body) {
     const enabled = body.enabled === true;
-    const scope = enabled ? prepareRules(body, choiceStatus().available) : null;
+    const scope = enabled ? prepareRules(body, sourceAvailability()) : null;
     if (enabled) validateScope(scope);
     const intervalMinutes = body.intervalMinutes ?? state.agent.intervalMinutes;
     if (!intervals.includes(intervalMinutes)) throw new AppError(400, "请从支持的采集间隔中选择。");
@@ -430,7 +534,7 @@ function createRuntime({
 
   function syncRules(body) {
     if (!state.agent.enabled) return;
-    const scope = prepareRules(body, choiceStatus().available);
+    const scope = prepareRules(body, sourceAvailability());
     if (scope.rules.length) validateScope(scope);
     const intervalMinutes = body.intervalMinutes ?? state.agent.intervalMinutes;
     if (!intervals.includes(intervalMinutes)) throw new AppError(400, "请从支持的采集间隔中选择。");
@@ -462,7 +566,7 @@ function createRuntime({
       throw new AppError(400, "请填写发件账号的 SMTP 密码或邮箱授权码。");
     }
     const scope = state.agent.enabled && body.subscriptions?.rules?.length
-      ? prepareRules(body.subscriptions, choiceStatus().available) : null;
+      ? prepareRules(body.subscriptions, sourceAvailability()) : null;
     if (scope) validateScope(scope);
     let cipher = previous.cipher;
     if (password) {
@@ -574,16 +678,17 @@ function createRuntime({
         health.checked += 1;
         try {
           const response = await fetchJob(job);
-          const found = job.sectorIds ? response?.events : response;
+          const targetIds = scopedTargets(job);
+          const found = targetIds ? response?.events : response;
           if (!Array.isArray(found)) throw new Error("来源未返回有效记录。");
-          const rows = found.filter((event) => event.sourceId === job.sourceId && (job.sectorIds
-            ? event.sectors?.some((id) => job.sectorIds.includes(id))
+          const rows = found.filter((event) => event.sourceId === job.sourceId && (targetIds
+            ? [...(event.sectors ?? []), ...(event.targets ?? [])].some((id) => targetIds.includes(id))
             : event.securities?.some(({ symbol, market }) => symbol === job.symbol && market === job.market)));
           if (found.length && !rows.length) throw new Error("来源返回的证券代码或板块与订阅范围不符。");
           refreshed.set(job.key, { job, rows });
           health.succeeded += 1;
           health.records += rows.length;
-          const warning = job.sectorIds ? text(response.warning, 180) : "";
+          const warning = targetIds ? text(response.warning, 180) : "";
           if (warning) {
             health.error = warning;
             errors.push(job.code + "：" + warning);
@@ -602,8 +707,9 @@ function createRuntime({
       const reconfirmed = new Set();
       const candidates = new Map();
       const notices = new Map();
-      const enabledSources = data.sources.map((source) => source.id === "choice"
-        ? { ...source, selectable: choiceStatus().available } : source);
+      const available = sourceAvailability();
+      const enabledSources = data.sources.map((source) => Object.hasOwn(available, source.id)
+        ? { ...source, selectable: available[source.id] } : source);
       const matchesRule = (event) => currentScope.rules.filter((rule) =>
         core.matchingEvents({ ...data, sources: enabledSources, events: [event], securityRegistry: registry }, rule).length
       );
@@ -666,7 +772,7 @@ function createRuntime({
           next.inbox.push({
             id: event.id, event, hits, searchModel, searchReturnedModel: searchModel ? searchReturnedModel : "",
             addedAt, publishedAt: event.displayTime, analysis: "", analysisError: "",
-            analysisStatus: event.sourceId === "choice" ? "local-only" : modelReady() ? "pending" : "skipped",
+            analysisStatus: localSourceNames.has(event.sourceId) ? "local-only" : modelReady() ? "pending" : "skipped",
           });
           if (notices.has(event.id)) mail.enqueue(next.mail, event, notices.get(event.id), Date.parse(addedAt));
         }
@@ -684,7 +790,7 @@ function createRuntime({
           successfulJobs: [...refreshed.keys()].filter((key) => plan.modelJobs.has(key)).length, error: plan.error,
         };
         next.agent.scannedSymbols = [...new Set([...refreshed.values()].flatMap(({ job }) =>
-          job.sectorIds ? job.sectorIds.filter((id) => requestedTargets.has(id)).map((id) => registry.get(id).label) : [job.code]
+          scopedTargets(job) ? scopedTargets(job).filter((id) => requestedTargets.has(id)).map((id) => registry.get(id).label) : [job.code]
         ))];
         next.agent.latestPublication = latest ?? "";
         next.agent.lastError = errors.join(" · ").slice(0, 700);
@@ -743,9 +849,9 @@ function createRuntime({
   mail.resume();
   return {
     status, saveModel, testModel, activateModel, inspectChoice, saveChoice, probeChoice, updateAgent, syncRules, close,
-    saveMail, testMail,
+    saveMail, testMail, saveSourceAccess, probeSourceAccess,
     subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
-    scanNow: (body) => scan(prepareRules(body, choiceStatus().available, body.allowPaused === true && body.rules?.length === 1), true),
+    scanNow: (body) => scan(prepareRules(body, sourceAvailability(), body.allowPaused === true && body.rules?.length === 1), true),
   };
 }
 

@@ -45,6 +45,7 @@
   const sourceLabels = new Map([
     ["sse", "上交所公告"], ["nvidia", "NVIDIA 新闻室"], ["choice", "Choice 资讯"], ["cninfo", "巨潮资讯公告"],
     ["gd-policy", "广东省政务服务和数据管理局"], ["gov-policy", "中国政府网"],
+    ["sec", "SEC EDGAR"], ["shfe", "上海期货交易所"], ["sato", "SATO Technologies"], ["jin10", "金十数据"],
   ]);
   const sectorLabels = new Map((window.monitorData?.targets ?? [])
     .filter((target) => target.kind === "sector").map(({ id, label }) => [id, label]));
@@ -401,7 +402,7 @@
       const headline = node("div", "alert-top");
       const securities = Array.isArray(event.securities) ? event.securities
         .filter((security) => security?.market && security?.symbol)
-        .map((security) => String(security.symbol) + "." + String(security.market)) : [];
+        .map((security) => security.market === "TSXV" ? "TSXV:" + security.symbol : String(security.symbol) + "." + String(security.market)) : [];
       headline.append(node("span", "state-chip enabled", sourceLabels.get(event.sourceId) ?? "联网资讯"));
       if (securities.length) headline.append(node("span", "", securities.join("、")));
       article.append(headline, node("h3", "", event.title || "来源记录"));
@@ -434,6 +435,7 @@
       }
       const original = mainOriginal(event.url);
       if (original) {
+        if (event.sourceId === "shfe") original.textContent = "打开上期所官网 ↗";
         const links = node("p", "alert-links");
         links.append(original);
         article.append(links);
@@ -452,14 +454,16 @@
   }
 
   function renderSourceHealth() {
-    for (const id of ["sse", "nvidia", "cninfo", "gd-policy", "gov-policy"]) {
+    for (const id of ["sse", "nvidia", "cninfo", "gd-policy", "gov-policy", "shfe", "sato", "sec", "jin10"]) {
       const card = document.querySelector('[data-source-id="' + id + '"]');
       if (!card) continue;
       const check = runtime.agent.sourceHealth?.[id];
-      const status = card.querySelector(".state-chip");
-      status.textContent = !check ? "可联网" : !check.succeeded ? "最近检查失败" :
-        check.error || check.succeeded < check.checked ? "部分检查失败" : "最近检查成功";
-      status.classList.toggle("enabled", !check || (!check.error && check.succeeded === check.checked));
+      if (id !== "sec" && id !== "jin10") {
+        const status = card.querySelector(".state-chip");
+        status.textContent = !check ? "可联网" : !check.succeeded ? "最近检查失败" :
+          check.error || check.succeeded < check.checked ? "部分检查失败" : "最近检查成功";
+        status.classList.toggle("enabled", !check || (!check.error && check.succeeded === check.checked));
+      }
       const line = card.querySelector(".source-check");
       line.textContent = check ? [
         "最近检查 " + displayTime(check.lastAttempt),
@@ -562,6 +566,7 @@
     renderOverview();
     if (runtime) {
       window.renderMonitorChoiceAccess?.(runtime.commercial?.choice);
+      window.renderMonitorProviderAccess?.(runtime.sourceAccess, runtime.browserKeyStorage);
       renderSourceHealth();
       const active = runtime.models.find((model) => model.id === runtime.activeModelId);
       get("workspace-mode").textContent = runtime.mode === "demo" ? "独立体验" : "本机运行版";
