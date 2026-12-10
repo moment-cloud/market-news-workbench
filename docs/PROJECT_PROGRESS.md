@@ -30,7 +30,7 @@
 在本分支根目录，用 Node.js 22.15 或更新版本运行以下离线测试。测试使用固定输入，无需付费模型、数据库或通知凭据。
 
 ```text
-node --test server/personal/transmission-network/graph.test.cjs server/personal/consumer-market/domestic-relevance.test.cjs server/personal/autonomous/forward-mvp.test.cjs mobile/harmony/smoke.test.cjs
+node --test server/personal/transmission-network/graph.test.cjs server/personal/consumer-market/domestic-relevance.test.cjs server/personal/consumer-market/directional-feed.test.cjs server/personal/autonomous/forward-mvp.test.cjs mobile/harmony/smoke.test.cjs
 ```
 
 ## 当前验收边界
