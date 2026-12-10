@@ -1,0 +1,14 @@
+/.hvigor/
+/.idea/
+/.local/
+/build/
+/entry/build/
+/entry/.preview/
+/oh_modules/
+/entry/oh_modules/
+/local.properties
+*.p12
+*.p7b
+*.cer
+*.jks
+agconnect-services.json
